@@ -73,6 +73,8 @@ Open **LLM Config** from the toolbar. In **Agent Configuration → LLM API**, ch
 
 Right-click your project folder and choose **Dora!** to open its conversation. Select the configuration there, choose **Plan** to discuss a change or **Code** to implement it, then send your request. Switching modes alone does not send a request.
 
+Choose **Agents** in the resource sidebar to browse projects and their main conversations in the current working directory. Projects are discovered from `init.*` files, including nested projects; ordinary resource folders stay with their nearest project. The working directory has its own group for root files and other unowned content. Empty projects also offer **New conversation**, and changing the working directory refreshes the groups automatically.
+
 Use **New conversation** above the chat to start an independent main session in the same project. The conversation selector returns to an existing session without creating another one. Each conversation keeps its own messages, memory, living plan, questionnaire, queued inputs, draft and Local Agent resume identity. Project files remain shared. Existing conversations and their original memory stay available after upgrading.
 
 Use **Delete conversation** to remove the selected main conversation and its task tree. Running tasks stop before deletion completes; if stopping fails or takes too long, the conversation remains and the error is shown. Other conversations and project files are kept. Deleting the selected conversation opens a remaining one; deleting the last one shows **New conversation**.
