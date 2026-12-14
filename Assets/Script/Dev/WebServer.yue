@@ -132,6 +132,15 @@ isProjectRootDir = (dir) ->
 
 getProjectRootFromPath = (target, isDir = false) ->
 	return nil, "invalid path" unless target and target ~= "" and Content\isAbsolutePath(target)
+	-- The nearest init directory owns workspace content; otherwise the workspace does.
+	-- Discovery below uses this same resolver, including for nested projects.
+	if relativeToRoot(target, Content.writablePath) ~= nil
+		current = if isDir then target else Path\getPath target
+		while relativeToRoot(current, Content.writablePath) ~= nil
+			return current if isProjectRootDir current
+			break if relativeToRoot(current, Content.writablePath) == ""
+			current = Path\getPath current
+		return Content.writablePath
 	if isDir
 		return target if target == Content.writablePath or isProjectRootDir target
 		return getProjectDirFromFile Path(target, "__dora_project_root_search__.lua"), "current directory does not belong to any project"
@@ -2270,6 +2279,21 @@ visitAssets = (path, workspace, builtin, recursive = true) ->
 		isLeaf: not children
 		:children
 	}
+
+-- Enumerate the current assets workspace rather than maintaining a project registry.
+-- Walking the existing asset tree preserves its resource-folder and exclusion rules.
+HttpServer\post "/agent/projects", ->
+	root = Content.writablePath
+	projects = {{projectRoot: root, title: Path\getFilename root}}
+	visit = (node) ->
+		if node.key ~= root and node.dir
+			owner = getProjectRootFromPath node.key, true
+			if owner == node.key
+				projects[] = {projectRoot: owner, title: node.title}
+		for child in *(node.children or {})
+			visit child if child.dir
+	visit visitAssets root, true, nil, true
+	success: true, workingDirectory: root, :projects
 
 HttpServer\post "/assets/children", (req): success: false ->
 	switch req when {body: {:path}}

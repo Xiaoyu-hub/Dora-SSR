@@ -59,6 +59,8 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import EngineConfigDialog, { type EngineConfigTab } from './EngineConfigDialog';
 import ProjectWorkspacePanel from './ProjectWorkspacePanel';
+import ProjectSessionNavigation from './ProjectSessionNavigation';
+import ForumIcon from '@mui/icons-material/Forum';
 import { createEmptyActionDocument, writeLegacyModel } from './ActionEditor';
 import { createParticleDocument, writeParticleDocumentToXml } from './ParticleEditor';
 import { LogFixRequest } from './LogFix';
@@ -795,7 +797,7 @@ export default function PersistentDrawerLeft() {
 	} | null>(null);
 
 	const [openFilter, setOpenFilter] = useState(false);
-	const [leftDockTab, setLeftDockTab] = useState<"explorer" | "search" | "tools">("explorer");
+	const [leftDockTab, setLeftDockTab] = useState<"explorer" | "search" | "tools" | "sessions">("explorer");
 	const [workspaceChanging, setWorkspaceChanging] = useState(false);
 	const [workspaceChangeError, setWorkspaceChangeError] = useState<string | null>(null);
 	const workspaceRefreshPending = useRef(false);
@@ -1533,7 +1535,7 @@ export default function PersistentDrawerLeft() {
 	const openAgentSessionTab = useCallback(async (
 		targetPath: string,
 		isDir: boolean,
-		options?: { silentWhenNotFound?: boolean; }
+		options?: { silentWhenNotFound?: boolean; sessionId?: number; }
 	) => {
 		const rootRes = await Service.agentProjectRoot({ path: targetPath, isDir });
 		if (!rootRes.success) {
@@ -1546,7 +1548,7 @@ export default function PersistentDrawerLeft() {
 			}
 			return false;
 		}
-		const createRes = await Service.agentSessionCreate({
+		const createRes = options?.sessionId !== undefined ? {success: true as const, session: {id: options.sessionId}} : await Service.agentSessionCreate({
 			projectRoot: rootRes.projectRoot,
 			title: rootRes.title,
 		});
@@ -5913,6 +5915,12 @@ export default function PersistentDrawerLeft() {
 										<FormatListBulletedIcon fontSize="small" />
 									</IconButton>
 								</Tooltip>
+								<Tooltip title={t("agent.sessions")}>
+									<IconButton size="small" color="inherit" aria-label={t("agent.sessions")} aria-pressed={leftDockTab === "sessions"} onClick={() => setLeftDockTab("sessions")}
+										sx={{backgroundColor: leftDockTab === "sessions" ? Color.Theme + "11" : "transparent", border: `1px solid ${leftDockTab === "sessions" ? Color.Theme + "55" : Color.Line}`, borderRadius: 1.5}}>
+										<ForumIcon fontSize="small" />
+									</IconButton>
+								</Tooltip>
 								<Tooltip title={t("menu.searchFiles")}>
 									<IconButton
 										size="small"
@@ -5947,6 +5955,10 @@ export default function PersistentDrawerLeft() {
 									</Tooltip>
 								) : null}
 							</Stack>
+						</div>
+						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "sessions"}>
+							<ProjectSessionNavigation workingDirectory={writablePath} refreshToken={treeData} active={leftDockTab === "sessions"} selectedSessionId={currentFile?.agentSessionId}
+								onOpen={(projectRoot, sessionId) => {void openAgentSessionTab(projectRoot, true, {sessionId});}} />
 						</div>
 						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "explorer"}>
 							<FileTree
