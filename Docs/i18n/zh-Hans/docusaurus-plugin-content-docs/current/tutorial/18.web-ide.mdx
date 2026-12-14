@@ -86,3 +86,5 @@ Windows/macOS 运行成功后，应用窗口会显示游戏，点击左侧 **IDE
 <DocScreenshot src={modelsImage} width={1900} height={710} alt="Agent 配置：大模型 API、本地 Agent 标签和新增按钮" />
 
 面向设备的操作流程见[移动界面与 Remix](./15.mobile-ui.mdx)。专用工具另有配图指南：[TexturePacker](./50.Using%20Nodes/12.using-texture-packer.mdx)、[TIC-80](./50.Using%20Nodes/11.using-tic80-node.mdx) 和 [Yarn](./80.Writing%20Game%20Dialogue/1.introduction-to-yarn.md)。
+
+点击用户或助手消息上的**从此消息分叉**，可创建包含该消息及之前可见历史的独立主会话；确认窗口会显示所选消息。新会话使用当前项目文件，不恢复历史文件。已完成的工具操作作为参考文本继承，未完成执行、待处理输入、计划、问卷及外部 CLI 恢复标识不会复制。新会话拥有独立记忆，并从继承历史重建上下文。即使删除来源，界面仍会显示来源标题、会话标识及分叉消息标识。
