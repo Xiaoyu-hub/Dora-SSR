@@ -18,13 +18,14 @@ import { recordAgentRowRender } from './AgentRenderDiagnostics';
 import Markdown from './Markdown';
 import './github-markdown-dark.css';
 
-const MemoMarkdown = React.memo(function AgentMessageMarkdown(props: { content: string }) {
-	return <Markdown content={props.content} contentPadding={0} inheritTypography />;
+const MemoMarkdown = React.memo(function AgentMessageMarkdown(props: { content: string; onOpenFile?: (filePath: string) => void }) {
+	return <Markdown content={props.content} contentPadding={0} inheritTypography onClick={link => {if (!link.startsWith("#")) props.onOpenFile?.(link);}} />;
 });
 
 const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(props: {
 	message: AgentSessionMessage;
  onFork?: (message: AgentSessionMessage) => void;
+ onOpenFile?: (filePath: string) => void;
 }) {
 	const { message } = props;
  const { t } = useTranslation();
@@ -52,7 +53,7 @@ const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(pr
 						"& .markdown-body > :last-child": { marginBottom: 0 },
 					}}
 				>
-					<MemoMarkdown content={message.content} />
+					<MemoMarkdown content={message.content} onOpenFile={props.onOpenFile} />
      {props.onFork ? <Button size="small" onClick={() => props.onFork?.(message)}>{t("agent.forkMessage")}</Button> : null}
 				</Box>
 			</Box>
@@ -62,6 +63,7 @@ const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(pr
 
 interface AgentMessageListProps {
  onFork?: (message: AgentSessionMessage) => void;
+ onOpenFile?: (filePath: string) => void;
 	messages: AgentSessionMessage[];
 	editableMessageId?: number;
 	editDisabled?: boolean;
@@ -128,6 +130,7 @@ function AgentMessageList(props: AgentMessageListProps) {
 				if (message.role === "assistant") {
 					return (
 						<AgentAssistantMessageRow
+       onOpenFile={props.onOpenFile}
 							key={message.id}
 							message={message}
        onFork={props.onFork}
