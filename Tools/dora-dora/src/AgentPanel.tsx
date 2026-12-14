@@ -1,3 +1,4 @@
+import {createMainSession} from './WorkspaceSessions';
 import {AgentReasoning, createAgentInputId, hasAgentStepCard} from '@dora-studio/agent-ui';
 import ProjectSessionSelector from './ProjectSessionSelector';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
@@ -352,20 +353,17 @@ export default function AgentPanel(props: AgentPanelProps) {
 		? (wav: Blob, signal: AbortSignal) => Service.transcribeDeepSeekVoice(voiceKey, wav, signal)
 		: undefined, [voiceKey]);
 
-	const newLocalSession = React.useCallback(async () => {
-		if (resettingLocalSession || session?.currentTaskStatus === "RUNNING") return;
+	const newLocalSession = async () => {
+		if (resettingLocalSession) return;
 		setResettingLocalSession(true);
 		try {
-			const res = await Service.agentSessionNewLocal(selectedSessionId);
-			if (!res.success) {
-				addAlert?.(res.message ?? "Failed to start a new local Agent session", "error");
-				return;
-			}
-			addAlert?.("A new local Agent session will be used for the next message", "success");
-		} finally {
-			setResettingLocalSession(false);
-		}
-	}, [addAlert, resettingLocalSession, selectedSessionId, session?.currentTaskStatus]);
+			const result = await createMainSession(projectRoot, title);
+			if (!result.success) { addAlert?.(result.message, "error"); return; }
+			if (onMainSessionChange) onMainSessionChange(result.session.id);
+			else selectSession(result.session.id);
+		} catch (error) { addAlert?.(String(error), "error"); }
+		finally { setResettingLocalSession(false); }
+	};
 
 
 
@@ -1755,7 +1753,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 					hideContextUsage={localBackendSelected}
 					newSessionLabel={localBackendSelected ? t("agent.newSession") : undefined}
 					newSessionLoading={localBackendSelected && resettingLocalSession}
-					newSessionDisabled={localBackendSelected && (resettingLocalSession || session?.currentTaskStatus === "RUNNING")}
+					newSessionDisabled={localBackendSelected && resettingLocalSession}
 					planMode={!localBackendSelected && workMode === "plan"}
 					llmConfigs={backendChoices}
 					transcribeVoice={transcribeVoice}

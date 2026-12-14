@@ -1,6 +1,11 @@
 import {useCallback, useEffect, useState} from 'react';
 import * as Service from './Service';
 
+/** One explicit New path for project navigation, selectors and Local CLI. */
+export function createMainSession(projectRoot: string, title: string) {
+ return Service.agentSessionCreate({projectRoot, title, newSession: true});
+}
+
 export interface WorkspaceProject {
 	root: string;
 	title: string;

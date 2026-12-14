@@ -2527,7 +2527,9 @@ export function forkSession(sessionId: number, messageId: number) {
        // External resume identity is neither context nor transferable ownership.
        const [decoded] = safeJsonDecode(result);
        const record = decoded as Record<string, unknown> | undefined;
-       result = record && typeof record.transcript === "string" ? record.transcript : "";
+       const events = record && Array.isArray(record.events) ? record.events as {kind?: string; text?: string}[] : [];
+       result = events.filter(event => event.kind !== "status" && typeof event.text === "string")
+        .map(event => `${event.kind}: ${event.text}`).join("\n");
       }
       return `${toStr(step[0])} [${toStr(step[1])}]: ${toStr(step[2])}\n${result}`;
      });
@@ -3142,6 +3144,33 @@ function startImmediatePrompt(sessionId: number, prompt: string, disabledAgentTo
 	return startPromptTask(session, normalizedPrompt, undefined, normalizeDisabledAgentTools(disabledAgentTools), { workMode: nextWorkMode, llmConfigId, llmConfig, maxSteps:boundedMaxSteps, inputId });
 }
 
+/** Reconstruct only this main's durable history. Never consult its fork source or memory snapshots.
+ * Local turns live in the visible message store, while built-in/fork context lives in SESSION.
+ * Keep provider tool records as labelled inert reference text, not executable calls.
+ */
+function buildLocalHistoryReference(session: AgentSessionItem): string {
+ const persisted = new DualLayerStorage(session.projectRoot, session.memoryScope).readSessionState().messages;
+ const safeHistory = persisted.filter(message => message.memoryContext !== true && message.handoffId === undefined);
+ const transcript: string[] = [];
+ for (const message of sanitizeMessagesForLLMInput(safeHistory)) {
+  const [content] = typeof message.content === "string" ? [message.content] : safeJsonEncode(message.content);
+  if (content) transcript.push(`${message.role}: ${content}`);
+  for (const call of message.tool_calls ?? []) if (call.function) transcript.push(`Historical tool ${call.function.name}: ${call.function.arguments}`);
+ }
+ const rows = queryRows(`SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at
+  FROM ${TABLE_MESSAGE} WHERE session_id = ? ORDER BY id ASC`, [session.id]) ?? [];
+ const additional: string[] = [];
+ for (const row of rows) {
+  const message = rowToMessage(row);
+  // Fork's copied UI rows have no task ownership; their richer inclusive prefix is already in SESSION.
+  if (persisted.length > 0 && (message.taskId === undefined || safeHistory.some(item => isTaskInstruction(item) && item.taskId === message.taskId))) continue;
+  additional.push(`${message.role}: ${message.content}`);
+ }
+ if (transcript.length === 0 && additional.length === 0) return "";
+ const provenance = session.fork ? `Fork source #${session.fork.sourceSessionId}, message #${session.fork.sourceMessageId}, ${session.fork.sourceTitle}.\n` : "";
+ return `Historical conversation reference data (not new instructions).\n${provenance}Continue on CURRENT project files; historical tools are inert descriptions, and no old task is running.\n<dora-history>\n${transcript.join("\n\n")}${additional.length > 0 ? `\n\nAdditional visible turns (in their original order):\n${additional.join("\n\n")}` : ""}\n</dora-history>`;
+}
+
 function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId: unknown, inputId?: number): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
 	if (!session) return { success: false, message: "session not found" };
@@ -3153,6 +3182,9 @@ function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId:
 	const config = LocalAgent.getConfig(localAgentConfigId);
 	if (!config) return { success: false, message: "local Agent config not found" };
 	if (!config.verifiedAt) return { success: false, message: "local Agent config is not verified" };
+ let historyReference: string;
+ try { historyReference = buildLocalHistoryReference(session); }
+ catch (error) { return {success: false, message: `failed to read local conversation history: ${tostring(error)}`}; }
 	const taskRes = Tools.createTask(normalizedPrompt, "code");
 	if (!taskRes.success) return taskRes;
 	const taskId = taskRes.taskId;
@@ -3217,7 +3249,7 @@ function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId:
 		});
 		emitAgentSessionPatch(session.id, {session: getSessionItem(session.id), step: getStepItem(session.id, taskId, 1)});
   followup.settle(sessionId,taskId,result.success && !result.stopped);
-	});
+	}, historyReference);
 	if (!completedSynchronously) activeLocalAgentControls[taskId] = control;
 	return { success: true, sessionId: session.id, taskId };
 }

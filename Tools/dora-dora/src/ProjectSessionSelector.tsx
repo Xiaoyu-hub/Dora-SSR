@@ -1,3 +1,4 @@
+import {createMainSession} from './WorkspaceSessions';
 import React, {useEffect, useState} from 'react';
 import Stack from '@mui/material/Stack';
 import Select from '@mui/material/Select';
@@ -71,7 +72,7 @@ export default function ProjectSessionSelector({projectRoot, title, sessionId, a
 		if (creating) return;
 		setCreating(true);
 		try {
-			const result = await Service.agentSessionCreate({projectRoot, title, newSession: true});
+			const result = await createMainSession(projectRoot, title);
 			if (!result.success) { addAlert?.(result.message, "error"); return; }
 			setSessions(previous => [...previous, result.session]);
 			onChange(result.session.id);
