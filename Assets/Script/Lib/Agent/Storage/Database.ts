@@ -491,10 +491,19 @@ function cleanupTaskHeavyDataRecord(taskId: number): number[] | undefined {
 	return targets;
 }
 
-export function cleanupTaskHeavyData(taskId: number): boolean {
+export function cleanupTaskHeavyData(taskId: number, recursive = true): boolean {
+	if (!recursive) {
+		// Targeted chat deletion must preserve data still owned/referenced by a
+		// remaining conversation, including historical context in independent forks.
+		const owners = DB.query(`SELECT 1 FROM ${TABLE_MESSAGE} WHERE task_id = ?
+			UNION SELECT 1 FROM ${TABLE_STEP} WHERE task_id = ?
+			UNION SELECT 1 FROM ${TABLE_SESSION} WHERE current_task_id = ?
+			UNION SELECT 1 FROM ${TABLE_TASK_REFERENCE} WHERE target_task_id = ?`, [taskId, taskId, taskId, taskId]);
+		if (!owners || owners.length > 0) return false;
+	}
 	const targets = cleanupTaskHeavyDataRecord(taskId);
 	if (!targets) return false;
-	for (let i = 0; i < targets.length; i++) cleanupTaskHeavyData(targets[i]);
+	if (recursive) for (let i = 0; i < targets.length; i++) cleanupTaskHeavyData(targets[i]);
 	return true;
 }
 

@@ -777,6 +777,20 @@ HttpServer\post "/agent/session/list", (req): invalidArguments ->
 	switch req when {body: {:projectRoot}}
 		return AgentSession.listSessions projectRoot
 
+HttpServer\postSchedule "/agent/session/delete", (req): invalidArguments ->
+	switch req when {body: {:sessionId}}
+		operation = AgentSession.beginSessionDeletion sessionId
+		return operation unless operation.success
+		close _ = <close>: -> operation.close!
+		deadline = App.runningTime + 10
+		while true
+			result = operation.poll!
+			return result unless result.success
+			return operation.finish! if result.quiescent
+			if App.runningTime >= deadline
+				return success: false, message: "session task tree did not stop before the deletion deadline; conversation retained"
+			sleep 0.02
+
 HttpServer\post "/agent/session/create-sub", (req): invalidArguments ->
 	switch req when {body: {:parentSessionId, :title}}
 		return AgentSession.createSubSession parentSessionId, title

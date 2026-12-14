@@ -344,6 +344,7 @@ const activeStopTokens: Record<number, StopToken> = {};
 // Pending bindings are process-local; the durable inbox never contains model credentials.
 const followup = {
 	activeRuns: {} as Record<number, number>,
+	deleting: {} as Record<number, boolean>,
 	pendingWakes: 0 as number,
 	configs: {} as Record<number, LLMConfig>,
 	recovered: {} as Record<number, boolean>,
@@ -391,7 +392,7 @@ followup.delivered = (sessionId: number,taskId: number,inputId: number,step: num
 followup.dispatch = (sessionId: number):AgentSessionSendResult | undefined => {
 	const session = getSessionItem(sessionId);
 	if (!session || followup.activeRuns[sessionId] !== undefined || session.currentTaskFinalizing || getPendingQuestionnaire(sessionId)
-		|| isProjectTaskAdmissionClosed(session.projectRoot) || session.currentTaskStatus === "RUNNING") return undefined;
+		|| followup.deleting[getSessionRootId(session)] || isProjectTaskAdmissionClosed(session.projectRoot) || session.currentTaskStatus === "RUNNING") return undefined;
 	const input = InputInbox.listInputs(sessionId)[0];
 	if (input === undefined) {delete followup.bindings[sessionId];return undefined;}
 	if (input.held || input.status !== "pending") return undefined;
@@ -437,6 +438,7 @@ followup.submit = (sessionId: number,prompt: string,options: Record<string,unkno
 	if (submission !== undefined && typeof submission !== "object") return {success:false,message:"invalid input submission"};
 	const session = getSessionItem(sessionId);
 	if (!session) return {success:false,message:"session not found"};
+	if (followup.deleting[getSessionRootId(session)]) return {success:false,message:"session is being deleted"};
 	if (isProjectTaskAdmissionClosed(session.projectRoot)) return {success:false,message:"project task admission is closed"};
 	if (session.kind !== "main") return startImmediatePrompt(sessionId,prompt,options.disabledAgentTools,options.workMode,options.llmConfigId,binding.llmConfig,options.maxSteps);
 	if (submission?.delivery !== undefined && submission.delivery !== "steer" && submission.delivery !== "queue") return {success:false,message:"invalid input delivery"};
@@ -1083,9 +1085,8 @@ function countRunningSubSessions(rootSessionId: number): number {
 	return count;
 }
 
-function deleteSessionRecords(sessionId: number, preserveArtifacts = false) {
+function deleteSessionRecords(sessionId: number, preserveArtifacts = false, recursiveTaskCleanup = true): boolean {
  for (const input of InputInbox.listInputs(sessionId,true)) delete followup.configs[input.id];
- DB.exec("DELETE FROM agent.AgentSessionInput WHERE session_id=?",[sessionId]);
  delete followup.bindings[sessionId];
  delete followup.recovered[sessionId];
 	streamUpdates.clear(sessionId);
@@ -1110,17 +1111,20 @@ function deleteSessionRecords(sessionId: number, preserveArtifacts = false) {
 			}
 		}
 	}
-	const children = queryRows(`SELECT id FROM ${TABLE_SESSION} WHERE parent_session_id = ?`, [sessionId]) ?? [];
+	// A main's provenance is not task ownership (an independent fork may point at it).
+	const children = queryRows(`SELECT id FROM ${TABLE_SESSION} WHERE parent_session_id = ? AND kind = 'sub' AND root_session_id = ?`, [sessionId, session ? getSessionRootId(session) : sessionId]) ?? [];
 	for (let i = 0; i < children.length; i++) {
 		const row = children[i];
 		if (typeof row[0] === "number" && row[0] > 0) {
-			deleteSessionRecords(row[0] as number, preserveArtifacts);
+			if (!deleteSessionRecords(row[0] as number, preserveArtifacts, recursiveTaskCleanup)) return false;
 		}
 	}
-	DB.exec(`DELETE FROM ${TABLE_SESSION} WHERE parent_session_id = ?`, [sessionId]);
-	DB.exec(`DELETE FROM ${TABLE_STEP} WHERE session_id = ?`, [sessionId]);
-	DB.exec(`DELETE FROM ${TABLE_MESSAGE} WHERE session_id = ?`, [sessionId]);
-	DB.exec(`DELETE FROM ${TABLE_SESSION} WHERE id = ?`, [sessionId]);
+	if (!DB.transaction([
+		["DELETE FROM agent.AgentSessionInput WHERE session_id=?", [[sessionId]]],
+		[`DELETE FROM ${TABLE_STEP} WHERE session_id = ?`, [[sessionId]]],
+		[`DELETE FROM ${TABLE_MESSAGE} WHERE session_id = ?`, [[sessionId]]],
+		[`DELETE FROM ${TABLE_SESSION} WHERE id = ?`, [[sessionId]]],
+	])) return false;
 	if (session && session.kind === "main") {
 		removePendingQuestionnaire(session);
 	}
@@ -1130,8 +1134,9 @@ function deleteSessionRecords(sessionId: number, preserveArtifacts = false) {
 		}
 	}
 	for (let i = 0; i < taskIds.length; i++) {
-		cleanupTaskHeavyData(taskIds[i]);
+		cleanupTaskHeavyData(taskIds[i], recursiveTaskCleanup);
 	}
+	return true;
 }
 
 function getSessionRootId(session: AgentSessionItem): number {
@@ -2478,6 +2483,7 @@ export function createSubSession(parentSessionId: number, title = "") {
 		return { success: false as const, message: "parent session not found" };
 	}
 	const rootId = getSessionRootId(parent);
+	if (followup.deleting[rootId]) return { success: false as const, message: "session is being deleted" };
 	if (isProjectTaskAdmissionClosed(parent.projectRoot)) return { success: false as const, message: "project task admission is closed" };
 	const t = now();
 	DB.exec(
@@ -2546,6 +2552,7 @@ async function spawnSubAgentSession(request: {
 		return { success: false, message: "parent session not found" };
 	}
 	const runningSubSessionCount = countRunningSubSessions(getSessionRootId(parentSession));
+	if (followup.deleting[getSessionRootId(parentSession)]) return { success: false, message: "session is being deleted" };
 	if (isProjectTaskAdmissionClosed(parentSession.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (runningSubSessionCount >= MAX_CONCURRENT_SUB_AGENTS) {
 		return { success: false, message: "已达到子代理并发上限，暂无法派出新的代理。" };
@@ -2609,6 +2616,102 @@ export function deleteSessionsByProjectRoot(projectRoot: string) {
 		}
 	}
 	return { success: true as const, deleted: rows.length };
+}
+
+/** Delete a single main conversation, never its project or independent mains. */
+export function deleteSession(sessionId: number) {
+	const owner = getSessionItem(sessionId);
+	if (!owner || owner.kind !== "main") return { success: false as const, message: "main session not found" };
+	const rows = queryRows(`SELECT ${SESSION_SELECT_COLUMNS} FROM ${TABLE_SESSION} WHERE id = ? OR (root_session_id = ? AND kind = 'sub')`, [sessionId, sessionId]);
+	if (!rows) return { success: false as const, message: "failed to inspect session tree" };
+	const sessions = rows.map(row => rowToSession(row));
+	for (const session of sessions) {
+		const taskId = session.currentTaskId;
+		if (followup.activeRuns[session.id] !== undefined || (taskId !== undefined && (activeStopTokens[taskId] !== undefined || activeLocalAgentControls[taskId] !== undefined || finalizingSubSessionTaskIds[taskId] === true))) {
+			return { success: false as const, message: "session task tree is still running" };
+		}
+	}
+	const completed = listSubAgentResultRecords(owner.projectRoot, owner.id);
+	// Remove only directories allocated to the owner. Project-shared .agent files
+	// and project code/resources remain intact.
+	for (const session of sessions) {
+		const scope = session.memoryScope;
+		if (scope === "main" || scope === `sessions/${session.id}` || scope === `subagents/${session.id}`) {
+			const dir = Path(session.projectRoot, ".agent", scope);
+			if (Content.exist(dir) && !Content.remove(dir)) return { success: false as const, message: "failed to remove private session data" };
+		}
+		if (scope === "main") {
+			for (const relative of [AgentRuntimePolicy.getAgentPlanFile(scope), AgentRuntimePolicy.getAgentProgressFile(scope)]) {
+				const path = Path(session.projectRoot, relative);
+				if (Content.exist(path) && !Content.remove(path)) return { success: false as const, message: "failed to remove private session plan" };
+			}
+		}
+		if (session.kind === "main" && !removePendingQuestionnaire(session)) return { success: false as const, message: "failed to remove private session questionnaire" };
+	}
+	const deletedSessionIds = sessions.map(session => session.id);
+	for (const record of completed) {
+		const dir = Path(owner.projectRoot, ".agent", "subagents", tostring(record.sessionId));
+		if (Content.exist(dir) && !Content.remove(dir)) return { success: false as const, message: "failed to remove completed sub-agent data" };
+		if (deletedSessionIds.indexOf(record.sessionId) < 0) deletedSessionIds.push(record.sessionId);
+	}
+	for (const session of sessions) {
+		if (session.currentTaskId !== undefined && session.currentTaskStatus === "WAITING_USER") {
+			Tools.setTaskStatus(session.currentTaskId, "STOPPED");
+		}
+		if (!LocalAgent.deleteSession(session.id) || !deleteSessionRecords(session.id, false, false)) {
+			return { success: false as const, message: "failed to delete private session records" };
+		}
+	}
+	// References within the removed tree may have protected a child's first
+	// cleanup attempt. Retry only its own task IDs after removing all chat owners.
+	for (const session of sessions) if (session.currentTaskId !== undefined) cleanupTaskHeavyData(session.currentTaskId, false);
+	for (const record of completed) if (record.sourceTaskId > 0) cleanupTaskHeavyData(record.sourceTaskId, false);
+	for (const id of deletedSessionIds) emitSessionDeletedPatch(id, sessionId, owner.projectRoot);
+	Tools.sendWebIDERefreshTree();
+	return { success: true as const, deletedSessionIds };
+}
+
+/** Own only this main's task tree until every runner has actually returned. */
+export function beginSessionDeletion(sessionId: number) {
+	const owner = getSessionItem(sessionId);
+	if (!owner || owner.kind !== "main") return { success: false as const, message: "main session not found" };
+	if (followup.deleting[sessionId]) return { success: false as const, message: "session is being deleted" };
+	const rows = queryRows(`SELECT ${SESSION_SELECT_COLUMNS} FROM ${TABLE_SESSION} WHERE id = ? OR (root_session_id = ? AND kind = 'sub')`, [sessionId, sessionId]);
+	if (!rows) return { success: false as const, message: "failed to inspect session tree" };
+	const sessions = rows.map(row => rowToSession(row));
+	followup.deleting[sessionId] = true;
+	for (const session of sessions) InputInbox.holdInputs(session.id);
+	let closed = false;
+	const poll = () => {
+		if (closed) return { success: false as const, message: "deletion handle closed" };
+		let pending = false;
+		for (const original of sessions) {
+			// A completing sub-agent may remove its chat record before its runner
+			// settles. Keep observing the original task ownership in that interval.
+			const current = getSessionItem(original.id) ?? original;
+			const taskId = followup.activeRuns[original.id] ?? current.currentTaskId;
+			if (taskId === undefined) continue;
+			if (finalizingSubSessionTaskIds[taskId]) { pending = true; continue; }
+			if (followup.activeRuns[original.id] !== undefined || activeStopTokens[taskId] !== undefined || activeLocalAgentControls[taskId] !== undefined) {
+				pending = true;
+				if (activeStopTokens[taskId] === undefined && activeLocalAgentControls[taskId] === undefined) continue;
+				const stopped = stopSessionTask(original.id);
+				if (!stopped.success) return { success: false as const, message: stopped.message };
+			}
+		}
+		return { success: true as const, quiescent: !pending };
+	};
+	return {
+		success: true as const,
+		poll,
+		finish: () => {
+			const state = poll();
+			if (!state.success) return state;
+			if (!state.quiescent) return { success: false as const, message: "session task tree is still stopping" };
+			return deleteSession(sessionId);
+		},
+		close: () => { if (!closed) { closed = true; delete followup.deleting[sessionId]; } },
+	};
 }
 
 export function renameSessionsByProjectRoot(oldRoot: string, newRoot: string) {
@@ -2891,6 +2994,7 @@ function stopClearedSubSession(session: AgentSessionItem, taskId: number): { suc
 
 function startImmediatePrompt(sessionId: number, prompt: string, disabledAgentTools?: unknown, workMode?: unknown, llmConfigId?: unknown, llmConfig?: LLMConfig, maxSteps?: unknown, inputId?: number): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
+	if (session && followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (session && isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (!session) {
 		return { success: false, message: "session not found" };
@@ -3010,6 +3114,7 @@ function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId:
 
 export function continuePrompt(sessionId: number, disabledAgentTools?: unknown, llmConfigId?: unknown, llmConfig?: LLMConfig): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
+	if (session && followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (session && isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (!session) {
 		return { success: false, message: "session not found" };
@@ -3086,6 +3191,7 @@ function startPromptTask(
 	options?: PromptTaskOptions
 ): AgentSessionSendResult {
 	const taskWorkMode = session.kind === "main" ? (options?.workMode ?? session.workMode) : "code";
+	if (followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	const llmConfigRes = options?.llmConfig
 		? { success: true as const, config: options.llmConfig }
@@ -3280,6 +3386,7 @@ export function finishSubSessionHandoff(sessionId: number, llmConfigId?: unknown
 
 export function resendPrompt(sessionId: number, messageId: number, prompt: string, disabledAgentTools?: unknown, workMode?: unknown, llmConfigId?: unknown): AgentSessionResendResult {
 	const session = getSessionItem(sessionId);
+	if (session && followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (session && isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (!session) {
 		return { success: false, message: "session not found" };
@@ -3498,6 +3605,7 @@ function replaceQuestionnaireToolResult(
 
 export function cancelQuestionnaire(sessionId: number, questionnaireId: number, llmConfigId?: unknown, llmConfig?: LLMConfig): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
+	if (session && followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (session && isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (!session) return { success: false, message: "session not found" };
 	if (session.kind !== "main") return { success: false, message: "questionnaires are only available for main sessions" };
@@ -3544,6 +3652,7 @@ export function cancelQuestionnaire(sessionId: number, questionnaireId: number, 
 
 export function respondQuestionnaire(sessionId: number, questionnaireId: number, answers: unknown, llmConfigId?: unknown, llmConfig?: LLMConfig): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
+	if (session && followup.deleting[getSessionRootId(session)]) return { success: false, message: "session is being deleted" };
 	if (session && isProjectTaskAdmissionClosed(session.projectRoot)) return { success: false, message: "project task admission is closed" };
 	if (!session) return { success: false, message: "session not found" };
 	if (session.kind !== "main") return { success: false, message: "questionnaires are only available for main sessions" };

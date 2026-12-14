@@ -507,6 +507,12 @@ export function abandonSession(doraSessionId: unknown): {success: boolean; messa
 	return {success: true};
 }
 
+/** Forget Dora's private resume binding after its runner has stopped. */
+export function deleteSession(doraSessionId: number): boolean {
+	ensureTables();
+	return DB.exec(`DELETE FROM ${SESSION_TABLE} WHERE dora_session_id=?`, [doraSessionId]) >= 0;
+}
+
 export function getSessionInfo(doraSessionId: unknown): Record<string, unknown> | undefined {
 	ensureTables();
 	const id = tonumber(doraSessionId);

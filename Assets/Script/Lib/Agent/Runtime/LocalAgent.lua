@@ -759,276 +759,281 @@ function ____exports.abandonSession(doraSessionId) -- 502
 	) -- 506
 	return {success = true} -- 507
 end -- 502
-function ____exports.getSessionInfo(doraSessionId) -- 510
-	ensureTables() -- 511
-	local id = tonumber(doraSessionId) -- 512
-	if not id then -- 512
-		return nil -- 513
-	end -- 513
-	local rows = DB:query(("SELECT config_id,provider,resume_id,generation,abandoned_at,updated_at FROM " .. SESSION_TABLE) .. " WHERE dora_session_id=?", {id}) or ({}) -- 514
-	if #rows == 0 then -- 514
-		return nil -- 515
-	end -- 515
-	return { -- 516
-		configId = rows[1][1], -- 516
-		provider = rows[1][2], -- 516
-		resumeId = rows[1][3], -- 516
-		generation = rows[1][4], -- 516
-		abandonedAt = rows[1][5], -- 516
-		updatedAt = rows[1][6] -- 516
-	} -- 516
-end -- 510
-function ____exports.run(doraSessionId, config, projectRoot, prompt, onEvent, onDone) -- 519
-	local stopRequested = false -- 527
-	local handle -- 528
-	local skills = ensureSkills(projectRoot, config.provider) -- 529
-	if not skills.success then -- 529
-		onDone({success = false, exitCode = -1, message = skills.message or "failed to install Dora skills"}) -- 531
-		return {stop = function(self) -- 532
-			stopRequested = true -- 532
-		end} -- 532
-	end -- 532
-	local external = getExternalSession(doraSessionId, config) -- 534
-	onEvent({kind = "status", text = config.provider == "zcode" and ((("Started " .. config.name) .. " (") .. config.provider) .. "); its CLI returns the structured message when the task completes" or ((("Started " .. config.name) .. " (") .. config.provider) .. ")"}) -- 535
-	local monitorHost = Node() -- 543
-	monitorHost:addTo(Director.systemUI) -- 544
-	local function finish(result) -- 545
-		onDone(result) -- 546
-		monitorHost:removeFromParent(false) -- 547
-	end -- 545
-	monitorHost:once(function() -- 549
-		local doraCommand = prepareDoraCommandEnvironment() -- 550
-		if not doraCommand then -- 550
-			finish({success = false, exitCode = -1, message = "failed to resolve Dora executable or Asset path"}) -- 552
-			return -- 553
-		end -- 553
-		if not doraCommand.shim then -- 553
-			onEvent({kind = "status", text = "Dora command shim was unavailable; using the absolute Dora CLI command for this turn"}) -- 555
-		end -- 555
-		local resumeId = external.resumeId -- 556
-		local retriedMissingSession = false -- 557
-		while true do -- 557
-			local commandPrompt = doraCommand.shim and "Dora CLI is available in this Agent environment as `dora cli`.\n\n" .. prompt or (("For this turn, invoke Dora CLI only with this exact prefix (do not use a bare dora command):\n" .. doraCommand.command) .. "\n\n") .. prompt -- 559
-			local skillPrompt = "Dora project skills available: dora-engine-coding, dora-agent-command, music-generation. Read the relevant skill before using Dora engine commands or generating music.\n\n" .. commandPrompt -- 562
-			local spec = buildSpec(config, projectRoot, skillPrompt, resumeId) -- 563
-			spec.env = doraCommand.env -- 564
-			handle = Process:spawn(spec) -- 565
-			if handle == nil then -- 565
-				finish({success = false, exitCode = -1, message = "failed to start " .. config.executable}) -- 567
-				return -- 568
-			end -- 568
-			Process:write(handle) -- 570
-			local stdoutOffset = 0 -- 571
-			local stderrOffset = 0 -- 572
-			local stdoutBuffer = "" -- 573
-			local stderrBuffer = "" -- 574
-			local diagnostic = "" -- 575
-			local lastActivity = App.runningTime -- 576
-			local startedAt = App.runningTime -- 577
-			local lastProgressNotice = App.runningTime -- 578
-			local retryFresh = false -- 579
-			local protocolFailure -- 580
-			local function emitEvent(event) -- 581
-				local ____temp_28 = config.provider == "claude-code" -- 582
-				if ____temp_28 then -- 582
-					local ____opt_26 = event.raw -- 582
-					____temp_28 = (____opt_26 and ____opt_26.type) == "result" -- 582
-				end -- 582
-				if ____temp_28 and event.raw.is_error == true then -- 582
-					protocolFailure = getString(event.raw, "result", "subtype") or "Claude Code reported an error" -- 583
-				end -- 583
-				if event.resumeId and event.resumeId ~= resumeId then -- 583
-					resumeId = event.resumeId -- 586
-					saveResumeId(doraSessionId, config, resumeId) -- 587
-				end -- 587
-				onEvent(event) -- 589
-			end -- 581
-			while true do -- 581
-				local chunk = Process:read(handle, stdoutOffset, stderrOffset) -- 592
-				stdoutOffset = chunk.stdoutOffset -- 593
-				stderrOffset = chunk.stderrOffset -- 594
-				if chunk.stdout ~= "" then -- 594
-					lastActivity = App.runningTime -- 596
-					diagnostic = string.sub(diagnostic .. chunk.stdout, -32768) -- 597
-					stdoutBuffer = config.provider == "zcode" and stdoutBuffer .. chunk.stdout or parseLines(config.provider, stdoutBuffer .. chunk.stdout, emitEvent) -- 598
-				end -- 598
-				if chunk.stderr ~= "" then -- 598
-					lastActivity = App.runningTime -- 603
-					diagnostic = string.sub(diagnostic .. chunk.stderr, -32768) -- 604
-					stderrBuffer = stderrBuffer .. chunk.stderr -- 605
-					local lines = __TS__StringSplit(stderrBuffer, "\n") -- 606
-					stderrBuffer = table.remove(lines) or "" -- 607
-					do -- 607
-						local i = 0 -- 608
-						while i < #lines do -- 608
-							if __TS__StringTrim(lines[i + 1]) ~= "" then -- 608
-								onEvent({ -- 608
-									kind = "stderr", -- 608
-									text = sanitizeUTF8(lines[i + 1]) -- 608
-								}) -- 608
-							end -- 608
-							i = i + 1 -- 608
-						end -- 608
-					end -- 608
-				end -- 608
-				if not chunk.running then -- 608
-					if __TS__StringTrim(stdoutBuffer) ~= "" then -- 608
-						parseCompleteOutput(config.provider, stdoutBuffer, emitEvent) -- 611
-					end -- 611
-					if __TS__StringTrim(stderrBuffer) ~= "" then -- 611
-						onEvent({ -- 612
-							kind = "stderr", -- 612
-							text = sanitizeUTF8(stderrBuffer) -- 612
-						}) -- 612
-					end -- 612
-					local exitCode = chunk.exit.exitCode or -1 -- 613
-					Process:destroy(handle) -- 614
-					handle = nil -- 615
-					local failureText = protocolFailure or diagnostic -- 616
-					if (exitCode ~= 0 or protocolFailure ~= nil) and external.resumeId and not retriedMissingSession and isMissingExternalSession(failureText) then -- 616
-						retriedMissingSession = true -- 618
-						resumeId = nil -- 619
-						saveResumeId(doraSessionId, config, "") -- 620
-						onEvent({kind = "status", text = "Stored local Agent session is unavailable; retrying once with a new session"}) -- 621
-						retryFresh = true -- 622
-						break -- 623
-					end -- 623
-					local success = exitCode == 0 and protocolFailure == nil and not stopRequested -- 625
-					finish({ -- 626
-						success = success, -- 626
-						exitCode = exitCode, -- 626
-						message = protocolFailure or (exitCode == 0 and "completed" or "local Agent exited with code " .. tostring(exitCode)), -- 626
-						resumeId = resumeId, -- 626
-						stopped = stopRequested -- 626
-					}) -- 626
-					return -- 627
-				end -- 627
-				if stopRequested then -- 627
-					Process:stop(handle, "interrupt") -- 630
-					sleep(1.5) -- 631
-					local after = Process:read(handle, stdoutOffset, stderrOffset) -- 632
-					if after.running then -- 632
-						Process:stop(handle, "kill-tree") -- 633
-					end -- 633
+--- Forget Dora's private resume binding after its runner has stopped.
+function ____exports.deleteSession(doraSessionId) -- 511
+	ensureTables() -- 512
+	return DB:exec(("DELETE FROM " .. SESSION_TABLE) .. " WHERE dora_session_id=?", {doraSessionId}) >= 0 -- 513
+end -- 511
+function ____exports.getSessionInfo(doraSessionId) -- 516
+	ensureTables() -- 517
+	local id = tonumber(doraSessionId) -- 518
+	if not id then -- 518
+		return nil -- 519
+	end -- 519
+	local rows = DB:query(("SELECT config_id,provider,resume_id,generation,abandoned_at,updated_at FROM " .. SESSION_TABLE) .. " WHERE dora_session_id=?", {id}) or ({}) -- 520
+	if #rows == 0 then -- 520
+		return nil -- 521
+	end -- 521
+	return { -- 522
+		configId = rows[1][1], -- 522
+		provider = rows[1][2], -- 522
+		resumeId = rows[1][3], -- 522
+		generation = rows[1][4], -- 522
+		abandonedAt = rows[1][5], -- 522
+		updatedAt = rows[1][6] -- 522
+	} -- 522
+end -- 516
+function ____exports.run(doraSessionId, config, projectRoot, prompt, onEvent, onDone) -- 525
+	local stopRequested = false -- 533
+	local handle -- 534
+	local skills = ensureSkills(projectRoot, config.provider) -- 535
+	if not skills.success then -- 535
+		onDone({success = false, exitCode = -1, message = skills.message or "failed to install Dora skills"}) -- 537
+		return {stop = function(self) -- 538
+			stopRequested = true -- 538
+		end} -- 538
+	end -- 538
+	local external = getExternalSession(doraSessionId, config) -- 540
+	onEvent({kind = "status", text = config.provider == "zcode" and ((("Started " .. config.name) .. " (") .. config.provider) .. "); its CLI returns the structured message when the task completes" or ((("Started " .. config.name) .. " (") .. config.provider) .. ")"}) -- 541
+	local monitorHost = Node() -- 549
+	monitorHost:addTo(Director.systemUI) -- 550
+	local function finish(result) -- 551
+		onDone(result) -- 552
+		monitorHost:removeFromParent(false) -- 553
+	end -- 551
+	monitorHost:once(function() -- 555
+		local doraCommand = prepareDoraCommandEnvironment() -- 556
+		if not doraCommand then -- 556
+			finish({success = false, exitCode = -1, message = "failed to resolve Dora executable or Asset path"}) -- 558
+			return -- 559
+		end -- 559
+		if not doraCommand.shim then -- 559
+			onEvent({kind = "status", text = "Dora command shim was unavailable; using the absolute Dora CLI command for this turn"}) -- 561
+		end -- 561
+		local resumeId = external.resumeId -- 562
+		local retriedMissingSession = false -- 563
+		while true do -- 563
+			local commandPrompt = doraCommand.shim and "Dora CLI is available in this Agent environment as `dora cli`.\n\n" .. prompt or (("For this turn, invoke Dora CLI only with this exact prefix (do not use a bare dora command):\n" .. doraCommand.command) .. "\n\n") .. prompt -- 565
+			local skillPrompt = "Dora project skills available: dora-engine-coding, dora-agent-command, music-generation. Read the relevant skill before using Dora engine commands or generating music.\n\n" .. commandPrompt -- 568
+			local spec = buildSpec(config, projectRoot, skillPrompt, resumeId) -- 569
+			spec.env = doraCommand.env -- 570
+			handle = Process:spawn(spec) -- 571
+			if handle == nil then -- 571
+				finish({success = false, exitCode = -1, message = "failed to start " .. config.executable}) -- 573
+				return -- 574
+			end -- 574
+			Process:write(handle) -- 576
+			local stdoutOffset = 0 -- 577
+			local stderrOffset = 0 -- 578
+			local stdoutBuffer = "" -- 579
+			local stderrBuffer = "" -- 580
+			local diagnostic = "" -- 581
+			local lastActivity = App.runningTime -- 582
+			local startedAt = App.runningTime -- 583
+			local lastProgressNotice = App.runningTime -- 584
+			local retryFresh = false -- 585
+			local protocolFailure -- 586
+			local function emitEvent(event) -- 587
+				local ____temp_28 = config.provider == "claude-code" -- 588
+				if ____temp_28 then -- 588
+					local ____opt_26 = event.raw -- 588
+					____temp_28 = (____opt_26 and ____opt_26.type) == "result" -- 588
+				end -- 588
+				if ____temp_28 and event.raw.is_error == true then -- 588
+					protocolFailure = getString(event.raw, "result", "subtype") or "Claude Code reported an error" -- 589
+				end -- 589
+				if event.resumeId and event.resumeId ~= resumeId then -- 589
+					resumeId = event.resumeId -- 592
+					saveResumeId(doraSessionId, config, resumeId) -- 593
+				end -- 593
+				onEvent(event) -- 595
+			end -- 587
+			while true do -- 587
+				local chunk = Process:read(handle, stdoutOffset, stderrOffset) -- 598
+				stdoutOffset = chunk.stdoutOffset -- 599
+				stderrOffset = chunk.stderrOffset -- 600
+				if chunk.stdout ~= "" then -- 600
+					lastActivity = App.runningTime -- 602
+					diagnostic = string.sub(diagnostic .. chunk.stdout, -32768) -- 603
+					stdoutBuffer = config.provider == "zcode" and stdoutBuffer .. chunk.stdout or parseLines(config.provider, stdoutBuffer .. chunk.stdout, emitEvent) -- 604
+				end -- 604
+				if chunk.stderr ~= "" then -- 604
+					lastActivity = App.runningTime -- 609
+					diagnostic = string.sub(diagnostic .. chunk.stderr, -32768) -- 610
+					stderrBuffer = stderrBuffer .. chunk.stderr -- 611
+					local lines = __TS__StringSplit(stderrBuffer, "\n") -- 612
+					stderrBuffer = table.remove(lines) or "" -- 613
+					do -- 613
+						local i = 0 -- 614
+						while i < #lines do -- 614
+							if __TS__StringTrim(lines[i + 1]) ~= "" then -- 614
+								onEvent({ -- 614
+									kind = "stderr", -- 614
+									text = sanitizeUTF8(lines[i + 1]) -- 614
+								}) -- 614
+							end -- 614
+							i = i + 1 -- 614
+						end -- 614
+					end -- 614
+				end -- 614
+				if not chunk.running then -- 614
+					if __TS__StringTrim(stdoutBuffer) ~= "" then -- 614
+						parseCompleteOutput(config.provider, stdoutBuffer, emitEvent) -- 617
+					end -- 617
+					if __TS__StringTrim(stderrBuffer) ~= "" then -- 617
+						onEvent({ -- 618
+							kind = "stderr", -- 618
+							text = sanitizeUTF8(stderrBuffer) -- 618
+						}) -- 618
+					end -- 618
+					local exitCode = chunk.exit.exitCode or -1 -- 619
+					Process:destroy(handle) -- 620
+					handle = nil -- 621
+					local failureText = protocolFailure or diagnostic -- 622
+					if (exitCode ~= 0 or protocolFailure ~= nil) and external.resumeId and not retriedMissingSession and isMissingExternalSession(failureText) then -- 622
+						retriedMissingSession = true -- 624
+						resumeId = nil -- 625
+						saveResumeId(doraSessionId, config, "") -- 626
+						onEvent({kind = "status", text = "Stored local Agent session is unavailable; retrying once with a new session"}) -- 627
+						retryFresh = true -- 628
+						break -- 629
+					end -- 629
+					local success = exitCode == 0 and protocolFailure == nil and not stopRequested -- 631
+					finish({ -- 632
+						success = success, -- 632
+						exitCode = exitCode, -- 632
+						message = protocolFailure or (exitCode == 0 and "completed" or "local Agent exited with code " .. tostring(exitCode)), -- 632
+						resumeId = resumeId, -- 632
+						stopped = stopRequested -- 632
+					}) -- 632
+					return -- 633
 				end -- 633
-				if config.provider == "zcode" and App.runningTime - lastProgressNotice >= 30 then -- 633
-					lastProgressNotice = App.runningTime -- 636
-					local elapsed = math.floor(App.runningTime - startedAt) -- 637
-					onEvent({ -- 638
-						kind = "status", -- 638
-						text = ("ZCode is still running (" .. tostring(elapsed)) .. "s); waiting for its buffered response" -- 638
-					}) -- 638
-				end -- 638
-				local inactivityTimeout = config.provider == "zcode" and 1800 or 900 -- 640
-				if App.runningTime - lastActivity > inactivityTimeout then -- 640
-					stopRequested = true -- 642
-					onEvent({ -- 643
-						kind = "stderr", -- 643
-						text = ("local Agent stopped after " .. tostring(math.floor(inactivityTimeout / 60))) .. " minutes without output" -- 643
-					}) -- 643
-				end -- 643
-				sleep(0.05) -- 645
-			end -- 645
-			if not retryFresh then -- 645
-				return -- 647
-			end -- 647
-		end -- 647
-	end) -- 549
-	return {stop = function(self) -- 650
-		stopRequested = true -- 650
-		if handle ~= nil then -- 650
-			Process:stop(handle, "interrupt") -- 650
-		end -- 650
-	end} -- 650
-end -- 519
-local function runProbe(config, args, cwd, timeoutSeconds) -- 653
-	local handle = Process:spawn({program = config.executable, args = args, cwd = cwd}) -- 654
-	if handle == nil then -- 654
-		return {exitCode = -1, stdout = "", stderr = "failed to start executable"} -- 655
-	end -- 655
-	Process:write(handle) -- 656
-	local stdoutOffset = 0 -- 657
-	local stderrOffset = 0 -- 658
-	local stdout = "" -- 659
-	local stderr = "" -- 660
-	local started = App.runningTime -- 661
-	while true do -- 661
-		local chunk = Process:read(handle, stdoutOffset, stderrOffset) -- 663
-		stdoutOffset = chunk.stdoutOffset -- 664
-		stderrOffset = chunk.stderrOffset -- 665
-		stdout = stdout .. chunk.stdout -- 666
-		stderr = stderr .. chunk.stderr -- 667
-		if not chunk.running then -- 667
-			local exitCode = chunk.exit.exitCode or -1 -- 669
-			Process:destroy(handle) -- 670
-			return {exitCode = exitCode, stdout = stdout, stderr = stderr} -- 671
-		end -- 671
-		if App.runningTime - started >= timeoutSeconds then -- 671
-			Process:stop(handle, "kill-tree") -- 674
-			Process:destroy(handle) -- 675
-			return {exitCode = -1, stdout = stdout, stderr = stderr .. "\nprobe timed out"} -- 676
-		end -- 676
-		sleep(0.05) -- 678
-	end -- 678
-end -- 653
-function ____exports.verifyConfig(id, projectRoot) -- 682
-	if not ____exports.isLocalAgentSupported() then -- 682
-		return {success = false, code = "UNSUPPORTED_PLATFORM", message = "local Agent is only available on desktop platforms"} -- 683
-	end -- 683
-	local config = ____exports.getConfig(id) -- 684
-	if not config then -- 684
-		return {success = false, code = "NOT_FOUND", message = "local Agent config not found"} -- 685
-	end -- 685
-	local verifyBase = type(projectRoot) == "string" and Content:exist(projectRoot) and Content:isdir(projectRoot) and projectRoot or Content.writablePath -- 686
-	local cwd = Path( -- 687
-		verifyBase, -- 687
-		((((".dora-local-agent-verify-" .. tostring(config.id)) .. "-") .. tostring(os.time())) .. "-") .. tostring(math.floor(App.runningTime * 1000)) -- 687
-	) -- 687
-	if not Content:mkdir(cwd) then -- 687
-		return {success = false, code = "VERIFY_SETUP_FAILED", message = "failed to create local Agent verification directory"} -- 688
-	end -- 688
-	local function finish(result) -- 689
-		Content:remove(cwd) -- 690
-		return result -- 691
+				if stopRequested then -- 633
+					Process:stop(handle, "interrupt") -- 636
+					sleep(1.5) -- 637
+					local after = Process:read(handle, stdoutOffset, stderrOffset) -- 638
+					if after.running then -- 638
+						Process:stop(handle, "kill-tree") -- 639
+					end -- 639
+				end -- 639
+				if config.provider == "zcode" and App.runningTime - lastProgressNotice >= 30 then -- 639
+					lastProgressNotice = App.runningTime -- 642
+					local elapsed = math.floor(App.runningTime - startedAt) -- 643
+					onEvent({ -- 644
+						kind = "status", -- 644
+						text = ("ZCode is still running (" .. tostring(elapsed)) .. "s); waiting for its buffered response" -- 644
+					}) -- 644
+				end -- 644
+				local inactivityTimeout = config.provider == "zcode" and 1800 or 900 -- 646
+				if App.runningTime - lastActivity > inactivityTimeout then -- 646
+					stopRequested = true -- 648
+					onEvent({ -- 649
+						kind = "stderr", -- 649
+						text = ("local Agent stopped after " .. tostring(math.floor(inactivityTimeout / 60))) .. " minutes without output" -- 649
+					}) -- 649
+				end -- 649
+				sleep(0.05) -- 651
+			end -- 651
+			if not retryFresh then -- 651
+				return -- 653
+			end -- 653
+		end -- 653
+	end) -- 555
+	return {stop = function(self) -- 656
+		stopRequested = true -- 656
+		if handle ~= nil then -- 656
+			Process:stop(handle, "interrupt") -- 656
+		end -- 656
+	end} -- 656
+end -- 525
+local function runProbe(config, args, cwd, timeoutSeconds) -- 659
+	local handle = Process:spawn({program = config.executable, args = args, cwd = cwd}) -- 660
+	if handle == nil then -- 660
+		return {exitCode = -1, stdout = "", stderr = "failed to start executable"} -- 661
+	end -- 661
+	Process:write(handle) -- 662
+	local stdoutOffset = 0 -- 663
+	local stderrOffset = 0 -- 664
+	local stdout = "" -- 665
+	local stderr = "" -- 666
+	local started = App.runningTime -- 667
+	while true do -- 667
+		local chunk = Process:read(handle, stdoutOffset, stderrOffset) -- 669
+		stdoutOffset = chunk.stdoutOffset -- 670
+		stderrOffset = chunk.stderrOffset -- 671
+		stdout = stdout .. chunk.stdout -- 672
+		stderr = stderr .. chunk.stderr -- 673
+		if not chunk.running then -- 673
+			local exitCode = chunk.exit.exitCode or -1 -- 675
+			Process:destroy(handle) -- 676
+			return {exitCode = exitCode, stdout = stdout, stderr = stderr} -- 677
+		end -- 677
+		if App.runningTime - started >= timeoutSeconds then -- 677
+			Process:stop(handle, "kill-tree") -- 680
+			Process:destroy(handle) -- 681
+			return {exitCode = -1, stdout = stdout, stderr = stderr .. "\nprobe timed out"} -- 682
+		end -- 682
+		sleep(0.05) -- 684
+	end -- 684
+end -- 659
+function ____exports.verifyConfig(id, projectRoot) -- 688
+	if not ____exports.isLocalAgentSupported() then -- 688
+		return {success = false, code = "UNSUPPORTED_PLATFORM", message = "local Agent is only available on desktop platforms"} -- 689
 	end -- 689
+	local config = ____exports.getConfig(id) -- 690
+	if not config then -- 690
+		return {success = false, code = "NOT_FOUND", message = "local Agent config not found"} -- 691
+	end -- 691
+	local verifyBase = type(projectRoot) == "string" and Content:exist(projectRoot) and Content:isdir(projectRoot) and projectRoot or Content.writablePath -- 692
+	local cwd = Path( -- 693
+		verifyBase, -- 693
+		((((".dora-local-agent-verify-" .. tostring(config.id)) .. "-") .. tostring(os.time())) .. "-") .. tostring(math.floor(App.runningTime * 1000)) -- 693
+	) -- 693
+	if not Content:mkdir(cwd) then -- 693
+		return {success = false, code = "VERIFY_SETUP_FAILED", message = "failed to create local Agent verification directory"} -- 694
+	end -- 694
+	local function finish(result) -- 695
+		Content:remove(cwd) -- 696
+		return result -- 697
+	end -- 695
 	local versionArgs = config.provider == "zcode" and ({"version"}) or ({"--version"})
-	local versionProbe = runProbe(config, versionArgs, cwd, 15) -- 694
-	if versionProbe.exitCode ~= 0 then -- 694
-		local message = versionProbe.stderr ~= "" and versionProbe.stderr or (versionProbe.stdout ~= "" and versionProbe.stdout or "version probe failed") -- 696
-		return finish({success = false, code = "DETECT_FAILED", message = message}) -- 697
-	end -- 697
-	local version = __TS__StringSplit( -- 699
-		__TS__StringTrim(versionProbe.stdout ~= "" and versionProbe.stdout or versionProbe.stderr), -- 699
-		"\n" -- 699
-	)[1] -- 699
-	local prompt = "Reply with exactly DORA_LOCAL_AGENT_OK and do not edit files or run tools." -- 700
-	local spec = buildSpec(config, cwd, prompt) -- 701
-	local probe = runProbe(config, spec.args, cwd, 180) -- 702
-	local output = (probe.stdout .. "\n") .. probe.stderr -- 703
-	if probe.exitCode ~= 0 or not __TS__StringIncludes(output, "DORA_LOCAL_AGENT_OK") then -- 703
-		local preview = string.sub(output, 1, 4000) -- 705
-		return finish({ -- 706
-			success = false, -- 706
-			code = "VERIFY_FAILED", -- 706
-			version = version, -- 706
-			message = preview ~= "" and preview or "Agent exited with code " .. tostring(probe.exitCode) -- 706
-		}) -- 706
-	end -- 706
-	local fingerprint = (((config.provider .. ":") .. config.executable) .. ":") .. encodeJson(config.extraArgs) -- 708
-	DB:exec( -- 709
-		("UPDATE " .. CONFIG_TABLE) .. " SET verified_at=?,verified_version=?,verified_fingerprint=?,updated_at=? WHERE id=?", -- 709
-		{ -- 709
-			os.time(), -- 709
-			version, -- 709
-			fingerprint, -- 709
-			os.time(), -- 709
-			config.id -- 709
-		} -- 709
-	) -- 709
-	return finish({ -- 710
-		success = true, -- 710
-		version = version, -- 710
-		verifiedAt = os.time() -- 710
-	}) -- 710
-end -- 682
-return ____exports -- 682
+	local versionProbe = runProbe(config, versionArgs, cwd, 15) -- 700
+	if versionProbe.exitCode ~= 0 then -- 700
+		local message = versionProbe.stderr ~= "" and versionProbe.stderr or (versionProbe.stdout ~= "" and versionProbe.stdout or "version probe failed") -- 702
+		return finish({success = false, code = "DETECT_FAILED", message = message}) -- 703
+	end -- 703
+	local version = __TS__StringSplit( -- 705
+		__TS__StringTrim(versionProbe.stdout ~= "" and versionProbe.stdout or versionProbe.stderr), -- 705
+		"\n" -- 705
+	)[1] -- 705
+	local prompt = "Reply with exactly DORA_LOCAL_AGENT_OK and do not edit files or run tools." -- 706
+	local spec = buildSpec(config, cwd, prompt) -- 707
+	local probe = runProbe(config, spec.args, cwd, 180) -- 708
+	local output = (probe.stdout .. "\n") .. probe.stderr -- 709
+	if probe.exitCode ~= 0 or not __TS__StringIncludes(output, "DORA_LOCAL_AGENT_OK") then -- 709
+		local preview = string.sub(output, 1, 4000) -- 711
+		return finish({ -- 712
+			success = false, -- 712
+			code = "VERIFY_FAILED", -- 712
+			version = version, -- 712
+			message = preview ~= "" and preview or "Agent exited with code " .. tostring(probe.exitCode) -- 712
+		}) -- 712
+	end -- 712
+	local fingerprint = (((config.provider .. ":") .. config.executable) .. ":") .. encodeJson(config.extraArgs) -- 714
+	DB:exec( -- 715
+		("UPDATE " .. CONFIG_TABLE) .. " SET verified_at=?,verified_version=?,verified_fingerprint=?,updated_at=? WHERE id=?", -- 715
+		{ -- 715
+			os.time(), -- 715
+			version, -- 715
+			fingerprint, -- 715
+			os.time(), -- 715
+			config.id -- 715
+		} -- 715
+	) -- 715
+	return finish({ -- 716
+		success = true, -- 716
+		version = version, -- 716
+		verifiedAt = os.time() -- 716
+	}) -- 716
+end -- 688
+return ____exports -- 688
