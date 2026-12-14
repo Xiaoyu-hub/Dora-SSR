@@ -133,7 +133,7 @@ isProjectRootDir = (dir) ->
 getProjectRootFromPath = (target, isDir = false) ->
 	return nil, "invalid path" unless target and target ~= "" and Content\isAbsolutePath(target)
 	-- The nearest init directory owns workspace content; otherwise the workspace does.
-	-- Discovery below uses this same resolver, including for nested projects.
+	-- Discovery below uses the same project-root predicate, including for nested projects.
 	if relativeToRoot(target, Content.writablePath) ~= nil
 		current = if isDir then target else Path\getPath target
 		while relativeToRoot(current, Content.writablePath) ~= nil
@@ -2298,19 +2298,22 @@ visitAssets = (path, workspace, builtin, recursive = true) ->
 		:children
 	}
 
--- Enumerate the current assets workspace rather than maintaining a project registry.
--- Walking the existing asset tree preserves its resource-folder and exclusion rules.
+-- Enumerate project directories without materializing files or repeatedly scanning ancestors.
 HttpServer\post "/agent/projects", ->
 	root = Content.writablePath
 	projects = {{projectRoot: root, title: Path\getFilename root}}
-	visit = (node) ->
-		if node.key ~= root and node.dir
-			owner = getProjectRootFromPath node.key, true
-			if owner == node.key
-				projects[] = {projectRoot: owner, title: node.title}
-		for child in *(node.children or {})
-			visit child if child.dir
-	visit visitAssets root, true, nil, true
+	visit = (path) ->
+		dirs = Content\getDirs path
+		table.sort dirs
+		for dir in *dirs
+			if dir in [".upload", ".download", ".www", ".build", ".git", ".cache", ".godot", ".native-export", "node_modules"]
+				continue
+			dirPath = Path path, dir
+			continue if isIDEWebViewProfilePath dirPath
+			if isProjectRootDir dirPath
+				projects[] = {projectRoot: dirPath, title: dir}
+			visit dirPath
+	visit root
 	success: true, workingDirectory: root, :projects
 
 HttpServer\post "/assets/children", (req): success: false ->

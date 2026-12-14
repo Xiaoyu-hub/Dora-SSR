@@ -1194,6 +1194,10 @@ export const unzip = (req: UnzipRequest) => {
 // EditingInfo
 
 export interface EditingInfo {
+	workspaceRoot?: string;
+	workspaceLayout?: "ide" | "agent";
+	agentProjectRoot?: string;
+	agentFileOpen?: boolean;
 	index: number;
 	files: {
 		key: string,
@@ -1211,6 +1215,8 @@ export interface EditingInfo {
 			column: number
 		}
 		readOnly?: boolean,
+		contentModified?: string | null,
+		viewState?: import('monaco-editor').editor.ICodeEditorViewState | null,
 	}[];
 };
 export interface EditingInfoRequest {
