@@ -1706,6 +1706,7 @@
 		bool bUseTerminal;
 		bool bMergeStderr;
 		bool bCreateProcessGroup;
+		bool bOwnProcessTree; /* Opt-in Windows Job ownership before execution; false by default. */
 		bool bHideWindow;
 		uint32 iTerminalCols;
 		uint32 iTerminalRows;
@@ -63259,6 +63260,7 @@ typedef struct {
 	bool bUseTerminal;
 	bool bMergeStderr;
 	bool bCreateProcessGroup;
+	bool bOwnProcessTree;
 	bool bHideWindow;
 	uint32 iTerminalCols;
 	uint32 iTerminalRows;
@@ -63946,6 +63948,7 @@ static bool __xprocPlanFromConfig(const xprocessconfig* pConfig, __xproc_plan* p
 	pPlan->bUseTerminal = pConfig->bUseTerminal ? true : false;
 	pPlan->bMergeStderr = pConfig->bMergeStderr ? true : false;
 	pPlan->bCreateProcessGroup = pConfig->bCreateProcessGroup ? true : false;
+	pPlan->bOwnProcessTree = pConfig->bOwnProcessTree ? true : false;
 	pPlan->bHideWindow = pConfig->bHideWindow ? true : false;
 	pPlan->iTerminalCols = pConfig->iTerminalCols ? pConfig->iTerminalCols : __XPROC_TERMINAL_COLS_DEFAULT;
 	pPlan->iTerminalRows = pConfig->iTerminalRows ? pConfig->iTerminalRows : __XPROC_TERMINAL_ROWS_DEFAULT;
@@ -65254,7 +65257,7 @@ static bool __xprocSpawnWindowsTerminal(xprocess* pProcess, const __xproc_plan* 
 		iCreateFlags |= CREATE_NEW_PROCESS_GROUP;
 	}
 	// 创建子进程
-	bOk = CreateProcessW(NULL, sCmdW, NULL, NULL, FALSE, iCreateFlags, sEnvBlockW, sWorkDirW, &tSi.StartupInfo, &tPi);
+	bOk = CreateProcessW(NULL, sCmdW, NULL, NULL, FALSE, iCreateFlags | (pPlan->bOwnProcessTree ? CREATE_SUSPENDED : 0u), sEnvBlockW, sWorkDirW, &tSi.StartupInfo, &tPi);
 	if ( !bOk ) {
 		xrtSetError("failed to start subprocess terminal.", FALSE);
 		__xprocSetSpawnFailureInfo(pSpawnInfo, XPROC_STAGE_EXEC, (int)GetLastError());
@@ -65263,6 +65266,18 @@ static bool __xprocSpawnWindowsTerminal(xprocess* pProcess, const __xproc_plan* 
 	// 成功：保存进程信息并清理临时资源
 	pProcess->hProcess = tPi.hProcess;
 	pProcess->iProcessId = tPi.dwProcessId;
+	// Own the process tree before user code can create descendants. Assigning a
+	// Job only when stopping is too late once the root has exited or forked.
+	if ( pPlan->bOwnProcessTree && (!__xprocEnsureJobObject(pProcess) || ResumeThread(tPi.hThread) == (DWORD)-1) ) {
+		int iError = (int)GetLastError();
+		(void)TerminateProcess(tPi.hProcess, 1u);
+		(void)WaitForSingleObject(tPi.hProcess, 1000u);
+		pProcess->hProcess = NULL;
+		pProcess->iProcessId = 0u;
+		xrtSetError("failed to establish subprocess tree ownership.", FALSE);
+		__xprocSetSpawnFailureInfo(pSpawnInfo, XPROC_STAGE_EXEC, iError);
+		goto fail;
+	}
 	if ( tPi.hThread ) {
 		CloseHandle(tPi.hThread);
 	}
@@ -65466,7 +65481,7 @@ static bool __xprocSpawnPlatform(xprocess* pProcess, const __xproc_plan* pPlan, 
 		iCreateFlags |= CREATE_UNICODE_ENVIRONMENT;
 	}
 	// 创建子进程
-	bOk = CreateProcessW(NULL, sCmdW, NULL, NULL, bUseStdHandles, iCreateFlags, sEnvBlockW, sWorkDirW, &tSi, &tPi);
+	bOk = CreateProcessW(NULL, sCmdW, NULL, NULL, bUseStdHandles, iCreateFlags | (pPlan->bOwnProcessTree ? CREATE_SUSPENDED : 0u), sEnvBlockW, sWorkDirW, &tSi, &tPi);
 	if ( !bOk ) {
 		xrtSetError("failed to start subprocess.", FALSE);
 		__xprocSetSpawnFailureInfo(pSpawnInfo, XPROC_STAGE_EXEC, (int)GetLastError());
@@ -65475,6 +65490,18 @@ static bool __xprocSpawnPlatform(xprocess* pProcess, const __xproc_plan* pPlan, 
 	// 成功：保存进程信息，关闭子进程端句柄
 	pProcess->hProcess = tPi.hProcess;
 	pProcess->iProcessId = tPi.dwProcessId;
+	// Own the process tree before user code can create descendants. Assigning a
+	// Job only when stopping is too late once the root has exited or forked.
+	if ( pPlan->bOwnProcessTree && (!__xprocEnsureJobObject(pProcess) || ResumeThread(tPi.hThread) == (DWORD)-1) ) {
+		int iError = (int)GetLastError();
+		(void)TerminateProcess(tPi.hProcess, 1u);
+		(void)WaitForSingleObject(tPi.hProcess, 1000u);
+		pProcess->hProcess = NULL;
+		pProcess->iProcessId = 0u;
+		xrtSetError("failed to establish subprocess tree ownership.", FALSE);
+		__xprocSetSpawnFailureInfo(pSpawnInfo, XPROC_STAGE_EXEC, iError);
+		goto fail;
+	}
 	if ( tPi.hThread ) {
 		CloseHandle(tPi.hThread);
 	}
