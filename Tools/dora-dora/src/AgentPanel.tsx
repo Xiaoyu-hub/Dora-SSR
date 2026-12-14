@@ -368,6 +368,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 	}, [addAlert, resettingLocalSession, selectedSessionId, session?.currentTaskStatus]);
 
 
+
 	const scrollToBottom = React.useCallback((behavior: ScrollBehavior = "auto") => {
 		const container = scrollRef.current;
 		if (!container) return;
