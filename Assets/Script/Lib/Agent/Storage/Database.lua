@@ -487,158 +487,169 @@ local function cleanupTaskHeavyDataRecord(taskId) -- 461
 	) -- 490
 	return targets -- 491
 end -- 461
-function ____exports.cleanupTaskHeavyData(taskId) -- 494
-	local targets = cleanupTaskHeavyDataRecord(taskId) -- 495
-	if not targets then -- 495
-		return false -- 496
-	end -- 496
-	do -- 496
-		local i = 0 -- 497
-		while i < #targets do -- 497
-			____exports.cleanupTaskHeavyData(targets[i + 1]) -- 497
-			i = i + 1 -- 497
-		end -- 497
-	end -- 497
-	return true -- 498
+function ____exports.cleanupTaskHeavyData(taskId, recursive) -- 494
+	if recursive == nil then -- 494
+		recursive = true -- 494
+	end -- 494
+	if not recursive then -- 494
+		local owners = DB:query(((((((("SELECT 1 FROM " .. ____exports.TABLE_MESSAGE) .. " WHERE task_id = ?\n\t\t\tUNION SELECT 1 FROM ") .. ____exports.TABLE_STEP) .. " WHERE task_id = ?\n\t\t\tUNION SELECT 1 FROM ") .. ____exports.TABLE_SESSION) .. " WHERE current_task_id = ?\n\t\t\tUNION SELECT 1 FROM ") .. ____exports.TABLE_TASK_REFERENCE) .. " WHERE target_task_id = ?", {taskId, taskId, taskId, taskId}) -- 498
+		if not owners or #owners > 0 then -- 498
+			return false -- 502
+		end -- 502
+	end -- 502
+	local targets = cleanupTaskHeavyDataRecord(taskId) -- 504
+	if not targets then -- 504
+		return false -- 505
+	end -- 505
+	if recursive then -- 505
+		do -- 505
+			local i = 0 -- 506
+			while i < #targets do -- 506
+				____exports.cleanupTaskHeavyData(targets[i + 1]) -- 506
+				i = i + 1 -- 506
+			end -- 506
+		end -- 506
+	end -- 506
+	return true -- 507
 end -- 494
-function ____exports.auditOrphanHeavyData() -- 512
-	local protectedIds = getProtectedTaskIds() -- 513
-	local ____protectedIds_7 -- 516
-	if protectedIds then -- 516
-		____protectedIds_7 = DB:query(((((((((((((("WITH\n\t\tcp AS (SELECT task_id, COUNT(*) AS n FROM " .. ____exports.TABLE_CHECKPOINT) .. " GROUP BY task_id),\n\t\tentries AS (SELECT c.task_id, COUNT(*) AS n, SUM(e.bytes_before + e.bytes_after) AS raw_bytes\n\t\t\tFROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. " e JOIN ") .. ____exports.TABLE_CHECKPOINT) .. " c ON c.id = e.checkpoint_id GROUP BY c.task_id),\n\t\tsteps AS (SELECT task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_STEP) .. " GROUP BY task_id),\n\t\trefs AS (SELECT owner_task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_TASK_REFERENCE) .. " GROUP BY owner_task_id),\n\t\tmessages AS (SELECT task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_MESSAGE) .. " GROUP BY task_id)\n\t\tSELECT t.id, COALESCE(cp.n, 0), COALESCE(entries.n, 0), COALESCE(steps.n, 0),\n\t\t\tCOALESCE(refs.n, 0), COALESCE(entries.raw_bytes, 0), COALESCE(messages.n, 0)\n\t\tFROM ") .. ____exports.TABLE_TASK) .. " t\n\t\tLEFT JOIN cp ON cp.task_id = t.id\n\t\tLEFT JOIN entries ON entries.task_id = t.id\n\t\tLEFT JOIN steps ON steps.task_id = t.id\n\t\tLEFT JOIN refs ON refs.owner_task_id = t.id\n\t\tLEFT JOIN messages ON messages.task_id = t.id\n\t\tWHERE t.status NOT IN ('RUNNING', 'WAITING_USER') ORDER BY t.id") -- 516
-	else -- 516
-		____protectedIds_7 = nil -- 531
-	end -- 531
-	local rows = ____protectedIds_7 -- 516
-	local audit = { -- 532
-		success = protectedIds ~= nil and rows ~= nil, -- 533
-		taskCount = 0, -- 534
-		checkpointCount = 0, -- 535
-		entryCount = 0, -- 536
-		stepCount = 0, -- 537
-		referenceCount = 0, -- 538
-		rawBytes = 0, -- 539
-		candidateTaskIds = {} -- 540
-	} -- 540
-	if not rows or not protectedIds then -- 540
-		return audit -- 542
-	end -- 542
-	local protectedTasks = {} -- 543
-	for ____, id in ipairs(protectedIds) do -- 544
-		protectedTasks[id] = true -- 544
-	end -- 544
-	do -- 544
-		local i = 0 -- 545
-		while i < #rows do -- 545
-			do -- 545
-				local taskId = rows[i + 1][1] -- 546
-				if protectedTasks[taskId] then -- 546
-					goto __continue74 -- 547
-				end -- 547
-				local checkpointCount = rows[i + 1][2] or 0 -- 548
-				local entryCount = rows[i + 1][3] or 0 -- 549
-				local stepCount = rows[i + 1][4] or 0 -- 550
-				local referenceCount = rows[i + 1][5] or 0 -- 551
-				local messageCount = rows[i + 1][7] or 0 -- 552
-				if checkpointCount <= 0 and entryCount <= 0 and stepCount <= 0 and referenceCount <= 0 and messageCount > 0 then -- 552
-					goto __continue74 -- 560
-				end -- 560
-				audit.taskCount = audit.taskCount + 1 -- 562
-				audit.checkpointCount = audit.checkpointCount + checkpointCount -- 563
-				audit.entryCount = audit.entryCount + entryCount -- 564
-				audit.stepCount = audit.stepCount + stepCount -- 565
-				audit.referenceCount = audit.referenceCount + referenceCount -- 566
-				audit.rawBytes = audit.rawBytes + (rows[i + 1][6] or 0) -- 567
-				local ____audit_candidateTaskIds_8 = audit.candidateTaskIds -- 567
-				____audit_candidateTaskIds_8[#____audit_candidateTaskIds_8 + 1] = taskId -- 568
-			end -- 568
-			::__continue74:: -- 568
-			i = i + 1 -- 545
-		end -- 545
-	end -- 545
-	return audit -- 570
-end -- 512
-local orphanSweepCursor = 0 -- 578
-function ____exports.cleanupOrphanHeavyDataBatch(maxTasks) -- 580
-	if maxTasks == nil then -- 580
-		maxTasks = 4 -- 580
-	end -- 580
-	local audit = ____exports.auditOrphanHeavyData() -- 581
-	local limit = math.max( -- 582
-		0, -- 582
-		math.min( -- 582
-			16, -- 582
-			math.floor(maxTasks) -- 582
-		) -- 582
-	) -- 582
-	local cleanedTaskCount = 0 -- 583
-	local failedTaskCount = 0 -- 584
-	local ids = audit.candidateTaskIds -- 585
-	local nextIndex = __TS__ArrayFindIndex( -- 586
-		ids, -- 586
-		function(____, id) return id > orphanSweepCursor end -- 586
-	) -- 586
-	local start = nextIndex >= 0 and nextIndex or 0 -- 587
-	do -- 587
-		local i = 0 -- 588
-		while audit.success and i < #ids and i < limit do -- 588
-			local taskId = ids[(start + i) % #ids + 1] -- 589
-			orphanSweepCursor = taskId -- 592
-			if cleanupTaskHeavyDataRecord(taskId) ~= nil then -- 592
-				cleanedTaskCount = cleanedTaskCount + 1 -- 593
-			else -- 593
-				failedTaskCount = failedTaskCount + 1 -- 594
-			end -- 594
-			i = i + 1 -- 588
-		end -- 588
-	end -- 588
-	if not audit.success or audit.taskCount > 0 then -- 588
-		Log( -- 597
-			audit.success and "Info" or "Warn", -- 597
-			(((((((((((((("[AgentStorage] orphan audit success=" .. tostring(audit.success)) .. " tasks=") .. tostring(audit.taskCount)) .. " checkpoints=") .. tostring(audit.checkpointCount)) .. " entries=") .. tostring(audit.entryCount)) .. " steps=") .. tostring(audit.stepCount)) .. " raw_bytes=") .. tostring(audit.rawBytes)) .. " cleaned=") .. tostring(cleanedTaskCount)) .. " failed=") .. tostring(failedTaskCount) -- 597
-		) -- 597
+function ____exports.auditOrphanHeavyData() -- 521
+	local protectedIds = getProtectedTaskIds() -- 522
+	local ____protectedIds_7 -- 525
+	if protectedIds then -- 525
+		____protectedIds_7 = DB:query(((((((((((((("WITH\n\t\tcp AS (SELECT task_id, COUNT(*) AS n FROM " .. ____exports.TABLE_CHECKPOINT) .. " GROUP BY task_id),\n\t\tentries AS (SELECT c.task_id, COUNT(*) AS n, SUM(e.bytes_before + e.bytes_after) AS raw_bytes\n\t\t\tFROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. " e JOIN ") .. ____exports.TABLE_CHECKPOINT) .. " c ON c.id = e.checkpoint_id GROUP BY c.task_id),\n\t\tsteps AS (SELECT task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_STEP) .. " GROUP BY task_id),\n\t\trefs AS (SELECT owner_task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_TASK_REFERENCE) .. " GROUP BY owner_task_id),\n\t\tmessages AS (SELECT task_id, COUNT(*) AS n FROM ") .. ____exports.TABLE_MESSAGE) .. " GROUP BY task_id)\n\t\tSELECT t.id, COALESCE(cp.n, 0), COALESCE(entries.n, 0), COALESCE(steps.n, 0),\n\t\t\tCOALESCE(refs.n, 0), COALESCE(entries.raw_bytes, 0), COALESCE(messages.n, 0)\n\t\tFROM ") .. ____exports.TABLE_TASK) .. " t\n\t\tLEFT JOIN cp ON cp.task_id = t.id\n\t\tLEFT JOIN entries ON entries.task_id = t.id\n\t\tLEFT JOIN steps ON steps.task_id = t.id\n\t\tLEFT JOIN refs ON refs.owner_task_id = t.id\n\t\tLEFT JOIN messages ON messages.task_id = t.id\n\t\tWHERE t.status NOT IN ('RUNNING', 'WAITING_USER') ORDER BY t.id") -- 525
+	else -- 525
+		____protectedIds_7 = nil -- 540
+	end -- 540
+	local rows = ____protectedIds_7 -- 525
+	local audit = { -- 541
+		success = protectedIds ~= nil and rows ~= nil, -- 542
+		taskCount = 0, -- 543
+		checkpointCount = 0, -- 544
+		entryCount = 0, -- 545
+		stepCount = 0, -- 546
+		referenceCount = 0, -- 547
+		rawBytes = 0, -- 548
+		candidateTaskIds = {} -- 549
+	} -- 549
+	if not rows or not protectedIds then -- 549
+		return audit -- 551
+	end -- 551
+	local protectedTasks = {} -- 552
+	for ____, id in ipairs(protectedIds) do -- 553
+		protectedTasks[id] = true -- 553
+	end -- 553
+	do -- 553
+		local i = 0 -- 554
+		while i < #rows do -- 554
+			do -- 554
+				local taskId = rows[i + 1][1] -- 555
+				if protectedTasks[taskId] then -- 555
+					goto __continue77 -- 556
+				end -- 556
+				local checkpointCount = rows[i + 1][2] or 0 -- 557
+				local entryCount = rows[i + 1][3] or 0 -- 558
+				local stepCount = rows[i + 1][4] or 0 -- 559
+				local referenceCount = rows[i + 1][5] or 0 -- 560
+				local messageCount = rows[i + 1][7] or 0 -- 561
+				if checkpointCount <= 0 and entryCount <= 0 and stepCount <= 0 and referenceCount <= 0 and messageCount > 0 then -- 561
+					goto __continue77 -- 569
+				end -- 569
+				audit.taskCount = audit.taskCount + 1 -- 571
+				audit.checkpointCount = audit.checkpointCount + checkpointCount -- 572
+				audit.entryCount = audit.entryCount + entryCount -- 573
+				audit.stepCount = audit.stepCount + stepCount -- 574
+				audit.referenceCount = audit.referenceCount + referenceCount -- 575
+				audit.rawBytes = audit.rawBytes + (rows[i + 1][6] or 0) -- 576
+				local ____audit_candidateTaskIds_8 = audit.candidateTaskIds -- 576
+				____audit_candidateTaskIds_8[#____audit_candidateTaskIds_8 + 1] = taskId -- 577
+			end -- 577
+			::__continue77:: -- 577
+			i = i + 1 -- 554
+		end -- 554
+	end -- 554
+	return audit -- 579
+end -- 521
+local orphanSweepCursor = 0 -- 587
+function ____exports.cleanupOrphanHeavyDataBatch(maxTasks) -- 589
+	if maxTasks == nil then -- 589
+		maxTasks = 4 -- 589
+	end -- 589
+	local audit = ____exports.auditOrphanHeavyData() -- 590
+	local limit = math.max( -- 591
+		0, -- 591
+		math.min( -- 591
+			16, -- 591
+			math.floor(maxTasks) -- 591
+		) -- 591
+	) -- 591
+	local cleanedTaskCount = 0 -- 592
+	local failedTaskCount = 0 -- 593
+	local ids = audit.candidateTaskIds -- 594
+	local nextIndex = __TS__ArrayFindIndex( -- 595
+		ids, -- 595
+		function(____, id) return id > orphanSweepCursor end -- 595
+	) -- 595
+	local start = nextIndex >= 0 and nextIndex or 0 -- 596
+	do -- 596
+		local i = 0 -- 597
+		while audit.success and i < #ids and i < limit do -- 597
+			local taskId = ids[(start + i) % #ids + 1] -- 598
+			orphanSweepCursor = taskId -- 601
+			if cleanupTaskHeavyDataRecord(taskId) ~= nil then -- 601
+				cleanedTaskCount = cleanedTaskCount + 1 -- 602
+			else -- 602
+				failedTaskCount = failedTaskCount + 1 -- 603
+			end -- 603
+			i = i + 1 -- 597
+		end -- 597
 	end -- 597
-	return __TS__ObjectAssign({}, audit, {cleanedTaskCount = cleanedTaskCount, failedTaskCount = failedTaskCount}) -- 600
-end -- 580
-function ____exports.getStorageUsage() -- 611
-	local ready = ____exports.requireAgentStorage() -- 612
-	if not ready.success then -- 612
-		return ready -- 613
-	end -- 613
-	local pageSize = DB:query("PRAGMA agent.page_size") -- 614
-	local pageCount = DB:query("PRAGMA agent.page_count") -- 615
-	local freeCount = DB:query("PRAGMA agent.freelist_count") -- 616
-	local rows = DB:query(((((((((((((((((((((((("SELECT\n\t\t(SELECT COUNT(*) FROM " .. ____exports.TABLE_SESSION) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_MESSAGE) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_TASK) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_STEP) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_CHECKPOINT) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_TASK_REFERENCE) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(content AS BLOB)) + length(CAST(display_content AS BLOB))), 0) FROM ") .. ____exports.TABLE_MESSAGE) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(prompt AS BLOB))), 0) FROM ") .. ____exports.TABLE_TASK) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(reason AS BLOB)) + length(CAST(reasoning_content AS BLOB))\n\t\t\t+ length(CAST(params_json AS BLOB)) + length(CAST(result_json AS BLOB)) + length(CAST(files_json AS BLOB))), 0) FROM ") .. ____exports.TABLE_STEP) .. "),\n\t\t(SELECT COALESCE(SUM(bytes_before + bytes_after), 0) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. "),\n\t\t(SELECT COALESCE(SUM(COALESCE(length(CAST(before_data AS BLOB)), 0) + COALESCE(length(CAST(after_data AS BLOB)), 0)), 0) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. ")") -- 617
-	local orphanHeavyData = ____exports.auditOrphanHeavyData() -- 631
-	if not (pageSize and pageSize[1]) or not (pageCount and pageCount[1]) or not (freeCount and freeCount[1]) or not (rows and rows[1]) or not orphanHeavyData.success then -- 631
-		return {success = false, message = "failed to read Agent storage usage"} -- 633
-	end -- 633
-	local size = pageSize[1][1] -- 635
-	local pages = pageCount[1][1] -- 636
-	local free = freeCount[1][1] -- 637
-	local r = rows[1] -- 638
-	return {success = true, usage = {database = { -- 639
-		allocatedBytes = size * pages, -- 640
-		freeBytes = size * free, -- 640
-		usedBytes = size * (pages - free), -- 640
-		pageSize = size, -- 640
-		pageCount = pages, -- 640
-		freePageCount = free -- 640
-	}, records = { -- 640
-		sessions = r[1], -- 641
-		messages = r[2], -- 641
-		tasks = r[3], -- 641
-		steps = r[4], -- 641
-		checkpoints = r[5], -- 641
-		entries = r[6], -- 641
-		references = r[7] -- 641
-	}, payload = { -- 641
-		messageBytes = r[8], -- 642
-		taskPromptBytes = r[9], -- 642
-		stepBytes = r[10], -- 642
-		checkpointRawBytes = r[11], -- 642
-		checkpointStoredBytes = r[12] -- 642
-	}, orphanHeavyData = orphanHeavyData}} -- 642
-end -- 611
-initializeAgentStorage() -- 647
-return ____exports -- 647
+	if not audit.success or audit.taskCount > 0 then -- 597
+		Log( -- 606
+			audit.success and "Info" or "Warn", -- 606
+			(((((((((((((("[AgentStorage] orphan audit success=" .. tostring(audit.success)) .. " tasks=") .. tostring(audit.taskCount)) .. " checkpoints=") .. tostring(audit.checkpointCount)) .. " entries=") .. tostring(audit.entryCount)) .. " steps=") .. tostring(audit.stepCount)) .. " raw_bytes=") .. tostring(audit.rawBytes)) .. " cleaned=") .. tostring(cleanedTaskCount)) .. " failed=") .. tostring(failedTaskCount) -- 606
+		) -- 606
+	end -- 606
+	return __TS__ObjectAssign({}, audit, {cleanedTaskCount = cleanedTaskCount, failedTaskCount = failedTaskCount}) -- 609
+end -- 589
+function ____exports.getStorageUsage() -- 620
+	local ready = ____exports.requireAgentStorage() -- 621
+	if not ready.success then -- 621
+		return ready -- 622
+	end -- 622
+	local pageSize = DB:query("PRAGMA agent.page_size") -- 623
+	local pageCount = DB:query("PRAGMA agent.page_count") -- 624
+	local freeCount = DB:query("PRAGMA agent.freelist_count") -- 625
+	local rows = DB:query(((((((((((((((((((((((("SELECT\n\t\t(SELECT COUNT(*) FROM " .. ____exports.TABLE_SESSION) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_MESSAGE) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_TASK) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_STEP) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_CHECKPOINT) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. "),\n\t\t(SELECT COUNT(*) FROM ") .. ____exports.TABLE_TASK_REFERENCE) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(content AS BLOB)) + length(CAST(display_content AS BLOB))), 0) FROM ") .. ____exports.TABLE_MESSAGE) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(prompt AS BLOB))), 0) FROM ") .. ____exports.TABLE_TASK) .. "),\n\t\t(SELECT COALESCE(SUM(length(CAST(reason AS BLOB)) + length(CAST(reasoning_content AS BLOB))\n\t\t\t+ length(CAST(params_json AS BLOB)) + length(CAST(result_json AS BLOB)) + length(CAST(files_json AS BLOB))), 0) FROM ") .. ____exports.TABLE_STEP) .. "),\n\t\t(SELECT COALESCE(SUM(bytes_before + bytes_after), 0) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. "),\n\t\t(SELECT COALESCE(SUM(COALESCE(length(CAST(before_data AS BLOB)), 0) + COALESCE(length(CAST(after_data AS BLOB)), 0)), 0) FROM ") .. ____exports.TABLE_CHECKPOINT_ENTRY) .. ")") -- 626
+	local orphanHeavyData = ____exports.auditOrphanHeavyData() -- 640
+	if not (pageSize and pageSize[1]) or not (pageCount and pageCount[1]) or not (freeCount and freeCount[1]) or not (rows and rows[1]) or not orphanHeavyData.success then -- 640
+		return {success = false, message = "failed to read Agent storage usage"} -- 642
+	end -- 642
+	local size = pageSize[1][1] -- 644
+	local pages = pageCount[1][1] -- 645
+	local free = freeCount[1][1] -- 646
+	local r = rows[1] -- 647
+	return {success = true, usage = {database = { -- 648
+		allocatedBytes = size * pages, -- 649
+		freeBytes = size * free, -- 649
+		usedBytes = size * (pages - free), -- 649
+		pageSize = size, -- 649
+		pageCount = pages, -- 649
+		freePageCount = free -- 649
+	}, records = { -- 649
+		sessions = r[1], -- 650
+		messages = r[2], -- 650
+		tasks = r[3], -- 650
+		steps = r[4], -- 650
+		checkpoints = r[5], -- 650
+		entries = r[6], -- 650
+		references = r[7] -- 650
+	}, payload = { -- 650
+		messageBytes = r[8], -- 651
+		taskPromptBytes = r[9], -- 651
+		stepBytes = r[10], -- 651
+		checkpointRawBytes = r[11], -- 651
+		checkpointStoredBytes = r[12] -- 651
+	}, orphanHeavyData = orphanHeavyData}} -- 651
+end -- 620
+initializeAgentStorage() -- 656
+return ____exports -- 656
