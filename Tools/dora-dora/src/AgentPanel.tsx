@@ -934,6 +934,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 
  const [forkPoint, setForkPoint] = useState<Service.AgentSessionMessage | null>(null);
  const [forkLoading, setForkLoading] = useState(false);
+ useEffect(() => setForkPoint(null), [selectedSessionId]);
  const chooseForkPoint = React.useCallback((message: Service.AgentSessionMessage) => setForkPoint(message), []);
  const forkConversation = async () => {
   if (!forkPoint || forkLoading) return;
@@ -1388,18 +1389,18 @@ export default function AgentPanel(props: AgentPanelProps) {
    <Dialog open={forkPoint !== null} onClose={() => !forkLoading && setForkPoint(null)}>
     <DialogTitle>{t("agent.forkMessage")}</DialogTitle>
     <DialogContent>
-     <DialogContentText>{t("agent.forkExplanation")}</DialogContentText>
-     <Typography sx={{mt: 1, whiteSpace: "pre-wrap"}}>#{forkPoint?.id}: {forkPoint?.content.slice(0, 240)}</Typography>
+     <DialogContentText sx={{color: Color.TextPrimary}}>{t("agent.forkExplanation")}</DialogContentText>
+     <Typography sx={{mt: 1, whiteSpace: "pre-wrap", color: Color.TextPrimary}}>#{forkPoint?.id}: {forkPoint?.content.slice(0, 240)}</Typography>
     </DialogContent>
     <DialogActions>
-     <Button disabled={forkLoading} onClick={() => setForkPoint(null)}>{t("agent.cancel")}</Button>
+     <Button disabled={forkLoading} onClick={() => setForkPoint(null)}>{t("agent.forkCancel")}</Button>
      <Button disabled={forkLoading} onClick={() => void forkConversation()}>{t("agent.forkMessage")}</Button>
     </DialogActions>
    </Dialog>
    {session?.fork ? <Box sx={{px: 2, py: 1, borderBottom: `1px solid ${Color.Line}`}} data-agent-fork-provenance>
-    <Typography variant="caption">{t("agent.forkProvenance", {title: session.fork.sourceTitle, session: session.fork.sourceSessionId, message: session.fork.sourceMessageId})}</Typography>
-    <Typography variant="caption" sx={{display: "block"}}>{session.fork.sourceMessagePreview}</Typography>
-    <Typography variant="caption" sx={{display: "block"}}>{t("agent.forkCurrentFiles")}</Typography>
+    <Typography variant="caption" sx={{color: Color.TextPrimary}}>{t("agent.forkProvenance", {title: session.fork.sourceTitle, session: session.fork.sourceSessionId, message: session.fork.sourceMessageId})}</Typography>
+    <Typography variant="caption" sx={{display: "block", color: Color.TextSecondary}}>{session.fork.sourceMessagePreview}</Typography>
+    <Typography variant="caption" sx={{display: "block", color: Color.TextSecondary}}>{t("agent.forkCurrentFiles")}</Typography>
    </Box> : null}
 			<MacScrollbar
 				ref={scrollRef}
