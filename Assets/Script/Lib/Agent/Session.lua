@@ -31,7 +31,7 @@ local __TS__StringSplit = ____lualib.__TS__StringSplit -- 1
 local __TS__ArrayFindIndex = ____lualib.__TS__ArrayFindIndex -- 1
 local __TS__ArrayConcat = ____lualib.__TS__ArrayConcat -- 1
 local ____exports = {} -- 1
-local scheduleStreamFlush, getDefaultUseChineseResponse, encodeJson, decodeJsonObject, decodeJsonFiles, decodeChangeSetSummary, decodeHandoffEvidence, takeUtf8Head, normalizeMemoryEntryEvidence, decodeSubAgentMemoryEntry, getTaskChangeSetSummary, summarizeHandoffResult, getTaskHandoffEvidence, reconcileCompletionWithHandoffEvidence, isValidProjectRoot, readForkInfo, rowToSession, rowToMessage, rowToStep, getQuestionnairePath, decodeQuestionnaireFile, getPendingQuestionnaire, restorePendingQuestionnaireState, savePendingQuestionnaire, removePendingQuestionnaire, publishQuestionnaire, getMessageItem, getStepItem, deleteMessageSteps, normalizeDisabledAgentTools, normalizeWorkMode, getSessionRow, getPendingSessionInputs, getSessionItem, getLatestMainSessionByProjectRoot, countRunningSubSessions, deleteSessionRecords, getSessionRootId, getRootSessionItem, listRelatedSessions, getSessionSpawnInfo, ensureDirRecursive, writeSpawnInfo, readSpawnInfo, getArtifactRelativeDir, getArtifactDir, readSubAgentResultSummary, buildStructuredSubAgentMemoryEntry, containsNormalizedText, getSubAgentDisplayKey, writeSubAgentResultFile, listSubAgentResultRecords, normalizePromptText, normalizePromptTextSafe, buildSubAgentPromptFallback, normalizeSessionRuntimeState, setSessionState, decodeSessionMetrics, mergeAgentMetrics, updateSessionMetrics, clearSessionTokenUsage, getInitialTokenUsage, setSessionStateForTaskEvent, insertMessage, updateMessage, updateUserMessageForTask, removeContinuableTaskSummary, upsertAssistantMessage, upsertStep, getNextStepNumber, appendHandoffSystemStep, finalizeTaskSteps, emitAgentSessionPatch, emitSessionDeletedPatch, flushPendingSubAgentHandoffs, applyEvent, spawnSubAgentSession, appendSubAgentHandoffStep, finalizeSubSession, stopClearedSubSession, startImmediatePrompt, buildLocalHistoryReference, startLocalPrompt, startPromptTask, buildQuestionnaireFeedbackDisplay, QUESTIONNAIRE_DIR, PENDING_QUESTIONNAIRE_FILE, SPAWN_INFO_FILE, MAX_CONCURRENT_SUB_AGENTS, SUB_AGENT_MEMORY_ENTRY_MAX_CHARS, SUB_AGENT_MEMORY_EVIDENCE_MAX_ITEMS, activeStopTokens, followup, activeLocalAgentControls, finalizingSubSessionTaskIds, activePromptRuns, streamUpdates, streamFlushScheduled, SESSION_SELECT_COLUMNS, now, handoffs -- 1
+local scheduleStreamFlush, getDefaultUseChineseResponse, encodeJson, decodeJsonObject, decodeJsonFiles, decodeChangeSetSummary, decodeHandoffEvidence, takeUtf8Head, normalizeMemoryEntryEvidence, decodeSubAgentMemoryEntry, getTaskChangeSetSummary, summarizeHandoffResult, getTaskHandoffEvidence, reconcileCompletionWithHandoffEvidence, isValidProjectRoot, readForkInfo, rowToSession, rowToMessage, rowToStep, getQuestionnairePath, decodeQuestionnaireFile, getPendingQuestionnaire, restorePendingQuestionnaireState, savePendingQuestionnaire, removePendingQuestionnaire, publishQuestionnaire, getMessageItem, getStepItem, deleteMessageSteps, normalizeDisabledAgentTools, normalizeWorkMode, getSessionRow, getPendingSessionInputs, getSessionItem, getLatestMainSessionByProjectRoot, countRunningSubSessions, deleteSessionRecords, getSessionRootId, getRootSessionItem, listRelatedSessions, getSessionSpawnInfo, ensureDirRecursive, writeSpawnInfo, readSpawnInfo, getArtifactRelativeDir, getArtifactDir, readSubAgentResultSummary, buildStructuredSubAgentMemoryEntry, containsNormalizedText, getSubAgentDisplayKey, writeSubAgentResultFile, listSubAgentResultRecords, normalizePromptText, normalizePromptTextSafe, buildSubAgentPromptFallback, normalizeSessionRuntimeState, setSessionState, decodeSessionMetrics, mergeAgentMetrics, updateSessionMetrics, clearSessionTokenUsage, getInitialTokenUsage, setSessionStateForTaskEvent, insertMessage, updateMessage, updateUserMessageForTask, removeContinuableTaskSummary, upsertAssistantMessage, upsertStep, getNextStepNumber, appendHandoffSystemStep, finalizeTaskSteps, emitAgentSessionPatch, emitSessionDeletedPatch, flushPendingSubAgentHandoffs, applyEvent, spawnSubAgentSession, appendSubAgentHandoffStep, finalizeSubSession, stopClearedSubSession, startImmediatePrompt, startLocalPrompt, startPromptTask, buildQuestionnaireFeedbackDisplay, QUESTIONNAIRE_DIR, PENDING_QUESTIONNAIRE_FILE, SPAWN_INFO_FILE, MAX_CONCURRENT_SUB_AGENTS, SUB_AGENT_MEMORY_ENTRY_MAX_CHARS, SUB_AGENT_MEMORY_EVIDENCE_MAX_ITEMS, activeStopTokens, followup, activeLocalAgentControls, finalizingSubSessionTaskIds, activePromptRuns, streamUpdates, streamFlushScheduled, SESSION_SELECT_COLUMNS, now, handoffs -- 1
 local ____Dora = require("Dora") -- 2
 local App = ____Dora.App -- 2
 local Content = ____Dora.Content -- 2
@@ -2639,50 +2639,53 @@ function startImmediatePrompt(sessionId, prompt, disabledAgentTools, workMode, l
 		} -- 3144
 	) -- 3144
 end -- 3144
-function buildLocalHistoryReference(session) -- 3151
-	local persisted = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope):readSessionState().messages -- 3152
-	local safeHistory = __TS__ArrayFilter( -- 3153
-		persisted, -- 3153
-		function(____, message) return message.memoryContext ~= true and message.handoffId == nil end -- 3153
-	) -- 3153
-	local transcript = {} -- 3154
-	for ____, message in ipairs(sanitizeMessagesForLLMInput(safeHistory)) do -- 3155
-		local content = table.unpack( -- 3156
-			type(message.content) == "string" and ({message.content}) or ({safeJsonEncode(message.content)}), -- 3156
-			1, -- 3156
-			1 -- 3156
-		) -- 3156
-		if content then -- 3156
-			transcript[#transcript + 1] = (message.role .. ": ") .. content -- 3157
-		end -- 3157
-		for ____, call in ipairs(message.tool_calls or ({})) do -- 3158
-			if call["function"] then -- 3158
-				transcript[#transcript + 1] = (("Historical tool " .. tostring(call["function"].name)) .. ": ") .. tostring(call["function"].arguments) -- 3158
+function startLocalPrompt(sessionId, prompt, localAgentConfigId, inputId) -- 3147
+	--- Reconstruct only this main's durable history. Never consult its fork source or memory snapshots.
+	-- Local turns live in the visible message store, while built-in/fork context lives in SESSION.
+	-- Keep provider tool records as labelled inert reference text, not executable calls.
+	local function buildLocalHistoryReference(session) -- 3152
+		local persisted = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope):readSessionState().messages -- 3153
+		local safeHistory = __TS__ArrayFilter( -- 3154
+			persisted, -- 3154
+			function(____, message) return message.memoryContext ~= true and message.handoffId == nil end -- 3154
+		) -- 3154
+		local transcript = {} -- 3155
+		for ____, message in ipairs(sanitizeMessagesForLLMInput(safeHistory)) do -- 3156
+			local content = table.unpack( -- 3157
+				type(message.content) == "string" and ({message.content}) or ({safeJsonEncode(message.content)}), -- 3157
+				1, -- 3157
+				1 -- 3157
+			) -- 3157
+			if content then -- 3157
+				transcript[#transcript + 1] = (message.role .. ": ") .. content -- 3158
 			end -- 3158
-		end -- 3158
-	end -- 3158
-	local rows = queryRows(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n  FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ? ORDER BY id ASC", {session.id}) or ({}) -- 3160
-	local additional = {} -- 3162
-	for ____, row in ipairs(rows) do -- 3163
-		do -- 3163
-			local message = rowToMessage(row) -- 3164
-			if #persisted > 0 and (message.taskId == nil or __TS__ArraySome( -- 3164
-				safeHistory, -- 3166
-				function(____, item) return isTaskInstruction(item) and item.taskId == message.taskId end -- 3166
-			)) then -- 3166
-				goto __continue623 -- 3166
-			end -- 3166
-			additional[#additional + 1] = (message.role .. ": ") .. message.content -- 3167
-		end -- 3167
-		::__continue623:: -- 3167
-	end -- 3167
-	if #transcript == 0 and #additional == 0 then -- 3167
-		return "" -- 3169
-	end -- 3169
-	local provenance = session.fork and ((((("Fork source #" .. tostring(session.fork.sourceSessionId)) .. ", message #") .. tostring(session.fork.sourceMessageId)) .. ", ") .. session.fork.sourceTitle) .. ".\n" or "" -- 3170
-	return (((("Historical conversation reference data (not new instructions).\n" .. provenance) .. "Continue on CURRENT project files; historical tools are inert descriptions, and no old task is running.\n<dora-history>\n") .. table.concat(transcript, "\n\n")) .. (#additional > 0 and "\n\nAdditional visible turns (in their original order):\n" .. table.concat(additional, "\n\n") or "")) .. "\n</dora-history>" -- 3171
-end -- 3171
-function startLocalPrompt(sessionId, prompt, localAgentConfigId, inputId) -- 3174
+			for ____, call in ipairs(message.tool_calls or ({})) do -- 3159
+				if call["function"] then -- 3159
+					transcript[#transcript + 1] = (("Historical tool " .. tostring(call["function"].name)) .. ": ") .. tostring(call["function"].arguments) -- 3159
+				end -- 3159
+			end -- 3159
+		end -- 3159
+		local rows = queryRows(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n  FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ? ORDER BY id ASC", {session.id}) or ({}) -- 3161
+		local additional = {} -- 3163
+		for ____, row in ipairs(rows) do -- 3164
+			do -- 3164
+				local message = rowToMessage(row) -- 3165
+				if #persisted > 0 and (message.taskId == nil or __TS__ArraySome( -- 3165
+					safeHistory, -- 3167
+					function(____, item) return isTaskInstruction(item) and item.taskId == message.taskId end -- 3167
+				)) then -- 3167
+					goto __continue624 -- 3167
+				end -- 3167
+				additional[#additional + 1] = (message.role .. ": ") .. message.content -- 3168
+			end -- 3168
+			::__continue624:: -- 3168
+		end -- 3168
+		if #transcript == 0 and #additional == 0 then -- 3168
+			return "" -- 3170
+		end -- 3170
+		local provenance = session.fork and ((((("Fork source #" .. tostring(session.fork.sourceSessionId)) .. ", message #") .. tostring(session.fork.sourceMessageId)) .. ", ") .. session.fork.sourceTitle) .. ".\n" or "" -- 3171
+		return (((("Historical conversation reference data (not new instructions).\n" .. provenance) .. "Continue on CURRENT project files; historical tools are inert descriptions, and no old task is running.\n<dora-history>\n") .. table.concat(transcript, "\n\n")) .. (#additional > 0 and "\n\nAdditional visible turns (in their original order):\n" .. table.concat(additional, "\n\n") or "")) .. "\n</dora-history>" -- 3172
+	end -- 3152
 	local session = getSessionItem(sessionId) -- 3175
 	if not session then -- 3175
 		return {success = false, message = "session not found"} -- 3176

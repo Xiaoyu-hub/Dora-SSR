@@ -3144,6 +3144,7 @@ function startImmediatePrompt(sessionId: number, prompt: string, disabledAgentTo
 	return startPromptTask(session, normalizedPrompt, undefined, normalizeDisabledAgentTools(disabledAgentTools), { workMode: nextWorkMode, llmConfigId, llmConfig, maxSteps:boundedMaxSteps, inputId });
 }
 
+function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId: unknown, inputId?: number): AgentSessionSendResult {
 /** Reconstruct only this main's durable history. Never consult its fork source or memory snapshots.
  * Local turns live in the visible message store, while built-in/fork context lives in SESSION.
  * Keep provider tool records as labelled inert reference text, not executable calls.
@@ -3171,7 +3172,6 @@ function buildLocalHistoryReference(session: AgentSessionItem): string {
  return `Historical conversation reference data (not new instructions).\n${provenance}Continue on CURRENT project files; historical tools are inert descriptions, and no old task is running.\n<dora-history>\n${transcript.join("\n\n")}${additional.length > 0 ? `\n\nAdditional visible turns (in their original order):\n${additional.join("\n\n")}` : ""}\n</dora-history>`;
 }
 
-function startLocalPrompt(sessionId: number, prompt: string, localAgentConfigId: unknown, inputId?: number): AgentSessionSendResult {
 	const session = getSessionItem(sessionId);
 	if (!session) return { success: false, message: "session not found" };
 	if (session.kind !== "main") return { success: false, message: "local Agent only supports main sessions" };
