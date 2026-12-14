@@ -24,8 +24,10 @@ const MemoMarkdown = React.memo(function AgentMessageMarkdown(props: { content: 
 
 const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(props: {
 	message: AgentSessionMessage;
+ onFork?: (message: AgentSessionMessage) => void;
 }) {
 	const { message } = props;
+ const { t } = useTranslation();
 	const renderCount = recordAgentRowRender("message", message.id);
 	return (
 		<Box
@@ -51,6 +53,7 @@ const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(pr
 					}}
 				>
 					<MemoMarkdown content={message.content} />
+     {props.onFork ? <Button size="small" onClick={() => props.onFork?.(message)}>{t("agent.forkMessage")}</Button> : null}
 				</Box>
 			</Box>
 		</Box>
@@ -58,6 +61,7 @@ const AgentAssistantMessageRow = React.memo(function AgentAssistantMessageRow(pr
 });
 
 interface AgentMessageListProps {
+ onFork?: (message: AgentSessionMessage) => void;
 	messages: AgentSessionMessage[];
 	editableMessageId?: number;
 	editDisabled?: boolean;
@@ -126,6 +130,7 @@ function AgentMessageList(props: AgentMessageListProps) {
 						<AgentAssistantMessageRow
 							key={message.id}
 							message={message}
+       onFork={props.onFork}
 						/>
 					);
 				}
@@ -155,6 +160,7 @@ function AgentMessageList(props: AgentMessageListProps) {
 							},
 						}}>
                             <AgentMessageAttachments attachments={parsed.attachments}/>
+       {props.onFork ? <Button size="small" onClick={() => props.onFork?.(message)}>{t("agent.forkMessage")}</Button> : null}
 							<Box sx={{
 								borderRadius: message.role === "user" ? 3 : 0,
 								px: message.role === "user" ? 2 : 0,
@@ -307,5 +313,6 @@ export default React.memo(AgentMessageList, (prev, next) => {
 	return sameMessages(prev.messages, next.messages)
 		&& prev.editableMessageId === next.editableMessageId
 		&& prev.editDisabled === next.editDisabled
-		&& prev.onResendPrompt === next.onResendPrompt;
+		&& prev.onResendPrompt === next.onResendPrompt
+  && prev.onFork === next.onFork;
 });

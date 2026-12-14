@@ -27,6 +27,7 @@ import {
 import * as InputInbox from 'Agent/Runtime/InputInbox';
 import type { InputSubmission } from 'Agent/Runtime/InputInbox';
 import { DualLayerStorage, isTaskInstruction } from 'Agent/Runtime/Memory';
+import { sanitizeMessagesForLLMInput } from 'Agent/Runtime/HistoryProjection';
 import { Log, clipTextToTokenBudget, getLLMConfig, normalizeAgentCompletionReport, safeJsonDecode, safeJsonEncode, sanitizeUTF8, validateAgentLLMConfig } from 'Agent/Utils';
 import type { LLMConfig, StopToken } from 'Agent/Utils';
 import type { AgentToolName } from 'Agent/Tool/Registry';
@@ -41,7 +42,17 @@ export type AgentMessageRole = "user" | "assistant";
 export type AgentStepStatus = "PENDING" | "RUNNING" | "DONE" | "FAILED" | "STOPPED";
 
 export interface AgentPendingInputItem {id: number; content: string; delivery: "queue" | "steer"; held: boolean; status: string}
+export interface AgentSessionForkInfo {
+ sourceSessionId: number;
+ sourceMessageId: number;
+ sourceTitle: string;
+ sourceMessageRole: AgentMessageRole;
+ sourceMessagePreview: string;
+ createdAt: number;
+ contextFormat: "visible-transcript-v1";
+}
 export interface AgentSessionItem {
+ fork?: AgentSessionForkInfo;
  pendingInputs?: AgentPendingInputItem[];
 	id: number;
 	projectRoot: string;
@@ -789,9 +800,23 @@ function isValidProjectRoot(path: string): boolean {
 	return path !== "" && Content.isAbsolutePath(path) && Content.exist(path) && Content.isdir(path);
 }
 
+function readForkInfo(projectRoot: string, memoryScope: string): AgentSessionForkInfo | undefined {
+ const path = Path(projectRoot, ".agent", memoryScope, "FORK.json");
+ if (!Content.exist(path)) return undefined;
+ const [value] = safeJsonDecode(Content.load(path) as string);
+ if (!value || typeof value !== "object") return undefined;
+ const record = value as Record<string, unknown>;
+ if (typeof record.sourceSessionId !== "number" || typeof record.sourceMessageId !== "number"
+  || typeof record.sourceTitle !== "string" || typeof record.sourceMessagePreview !== "string"
+  || (record.sourceMessageRole !== "user" && record.sourceMessageRole !== "assistant")
+  || typeof record.createdAt !== "number" || record.contextFormat !== "visible-transcript-v1") return undefined;
+ return record as unknown as AgentSessionForkInfo;
+}
+
 function rowToSession(row: unknown[]): AgentSessionItem {
 	return {
 		id: row[0] as number,
+  fork: readForkInfo(toStr(row[1]), toStr(row[6]) !== "" ? toStr(row[6]) : "main"),
 		projectRoot: toStr(row[1]),
 		title: toStr(row[2]),
 		kind: (toStr(row[3]) === "sub" ? "sub" : "main") as AgentSessionKind,
@@ -2461,6 +2486,91 @@ export function createSession(projectRoot: string, title = "", newSession = fals
 		return { success: false as const, message: "failed to create session" };
 	}
 	return { success: true as const, session };
+}
+
+/** Independent main, eager history copy, and current files. Provenance is never task ancestry.
+ * SESSION.jsonl is also the durable inherited context for a future fresh CLI bootstrap.
+ * Rebuild from visible history deliberately: raw retained SESSION/current memory can contain
+ * later compressed facts, interleaved inputs, or in-place assistant updates.
+ */
+export function forkSession(sessionId: number, messageId: number) {
+ const ready = requireAgentStorage();
+ if (!ready.success) return ready;
+ const source = getSessionItem(sessionId);
+ if (!source || source.kind !== "main") return { success: false as const, message: "source main session not found" };
+ if (followup.deleting[sessionId]) return { success: false as const, message: "session is being deleted" };
+ const rows = queryRows(`SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at
+  FROM ${TABLE_MESSAGE} WHERE session_id = ? AND id <= ? ORDER BY id ASC`, [sessionId, messageId]) ?? [];
+ if (rows.length === 0 || rows[rows.length - 1][0] !== messageId) return { success: false as const, message: "fork message not found in source session" };
+ // The existing SESSION writer retains 1000 records. Never silently lose an older prefix.
+ if (rows.length > 999) return { success: false as const, message: "fork history exceeds retained context capacity; choose an earlier message" };
+ const messages = rows.map(row => rowToMessage(row));
+ const chosen = messages[messages.length - 1];
+ const rawHistory = new DualLayerStorage(source.projectRoot, source.memoryScope).readSessionState().messages;
+ const created = createSession(source.projectRoot, `${source.title} (fork)`, true);
+ if (!created.success) return created;
+ const destination = created.session;
+ try {
+  const context = messages.map(message => {
+   let content = message.content;
+   // Only finalized task summaries have a trustworthy closed tool boundary. A live
+   // summary is copied as text only; no later steps or unfinished calls are imported.
+   if (message.role === "assistant" && message.taskId !== undefined) {
+    const task = queryOne(`SELECT status FROM ${TABLE_TASK} WHERE id = ?`, [message.taskId]);
+    if ((task && task[0] !== "RUNNING" && task[0] !== "WAITING_USER")
+     || (!task && message.taskId !== source.currentTaskId)) {
+     const steps = queryRows(`SELECT tool, status, reason, result_json FROM ${TABLE_STEP}
+      WHERE session_id = ? AND task_id = ? AND status IN ('DONE', 'FAILED', 'STOPPED') AND updated_at <= ? ORDER BY step ASC`, [source.id, message.taskId, message.updatedAt]) ?? [];
+     const transcript = steps.map(step => {
+      let result = toStr(step[3]);
+      if (step[0] === "local_agent_message") {
+       // External resume identity is neither context nor transferable ownership.
+       const [decoded] = safeJsonDecode(result);
+       const record = decoded as Record<string, unknown> | undefined;
+       result = record && typeof record.transcript === "string" ? record.transcript : "";
+      }
+      return `${toStr(step[0])} [${toStr(step[1])}]: ${toStr(step[2])}\n${result}`;
+     });
+     // Older UI steps are normally cleaned when the next task starts. Use
+     // retained raw history only with an exact task marker, and stop at the
+     // next real user input (including steering). Never fill gaps from memory.
+     if (transcript.length === 0) {
+      const start = rawHistory.findIndex(item => isTaskInstruction(item) && item.taskId === message.taskId);
+      if (start >= 0) {
+       const segment: typeof rawHistory = [];
+       for (let index = start + 1; index < rawHistory.length; index++) {
+        const item = rawHistory[index];
+        if (item.memoryContext === true || item.handoffId !== undefined) continue;
+        if (item.role === "user") break;
+        segment.push(item);
+       }
+       for (const item of sanitizeMessagesForLLMInput(segment)) {
+        if (item.role === "assistant" && item.tool_calls) {
+         for (const call of item.tool_calls) if (call.function) transcript.push(`Tool ${call.function.name}: ${call.function.arguments}`);
+        } else if (item.role === "tool" && typeof item.content === "string") transcript.push(`Tool result: ${item.content}`);
+       }
+      }
+     }
+     if (transcript.length > 0) content += `\n\nHistorical completed tool activity (reference text only):\n${transcript.join("\n\n")}`;
+    }
+   }
+   return { role: message.role, content };
+  });
+  const targetStorage = new DualLayerStorage(destination.projectRoot, destination.memoryScope);
+  targetStorage.writeSessionState([{role: "user", content: "Historical fork reference: continue on CURRENT project files. Completed actions below are inert history; unfinished tool calls, pending inputs, and old running tasks were omitted. No previous task is running in this conversation."}, ...context], 0);
+  const fork: AgentSessionForkInfo = {sourceSessionId: source.id, sourceMessageId: chosen.id,
+   sourceTitle: source.title, sourceMessageRole: chosen.role, sourceMessagePreview: chosen.content.slice(0, 240),
+   createdAt: now(), contextFormat: "visible-transcript-v1"};
+  const [encoded] = safeJsonEncode(fork);
+  if (encoded === undefined || !Content.save(Path(destination.projectRoot, ".agent", destination.memoryScope, "FORK.json"), encoded)) throw new Error("failed to persist fork provenance");
+  for (const message of messages) insertMessage(destination.id, message.role, message.content, undefined, message.displayContent);
+  const session = getSessionItem(destination.id);
+  if (!session) throw new Error("failed to read fork session");
+  return { success: true as const, session };
+ } catch (error) {
+  deleteSession(destination.id);
+  return { success: false as const, message: `failed to fork conversation: ${tostring(error)}` };
+ }
 }
 
 export function listSessions(projectRoot: string) {
