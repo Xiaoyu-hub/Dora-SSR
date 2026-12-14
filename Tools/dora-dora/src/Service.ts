@@ -1966,6 +1966,12 @@ export const projectRoot = (req: { path: string; isDir: boolean; }) => {
 
 export const agentProjectRoot = projectRoot;
 
+export interface AgentProject {projectRoot: string; title: string;}
+
+export const agentProjects = () => post<{
+	success: true; workingDirectory: string; projects: AgentProject[];
+} | {success: false; message: string}>("/agent/projects", {});
+
 export interface AgentStorageUsage {
 	database: {allocatedBytes: number; freeBytes: number; usedBytes: number; pageSize: number; pageCount: number; freePageCount: number};
 	records: {sessions: number; messages: number; tasks: number; steps: number; checkpoints: number; entries: number; references: number};
