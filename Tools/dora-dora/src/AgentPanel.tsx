@@ -375,10 +375,39 @@ export default function AgentPanel(props: AgentPanelProps) {
 	useEffect(() => {
 		if (!active) return;
 		let cancelled = false;
-		void Service.agentSessionList({projectRoot}).then(result => {
-			if (!cancelled && result.success) setMainSessions(normalizeList<Service.AgentSession>(result.sessions));
-		}).catch(error => addAlert?.(String(error), "error"));
-		return () => { cancelled = true; };
+		let revision = 0;
+		const refreshMainSessions = () => {
+			const requestedRevision = ++revision;
+			void Service.agentSessionList({projectRoot}).then(result => {
+				if (!cancelled && requestedRevision === revision && result.success) {
+					setMainSessions(normalizeList<Service.AgentSession>(result.sessions));
+				}
+			}).catch(error => { if (!cancelled) addAlert?.(String(error), "error"); });
+		};
+		const onPatch = (patch: Service.AgentSessionPatch) => {
+			if (patch.session?.kind === "main" && patch.session.projectRoot === projectRoot) {
+				// Keep list summaries global; conversation contents remain selected-session only.
+				revision++;
+				const updated = patch.session;
+				setMainSessions(previous => previous.some(item => item.id === updated.id)
+					? previous.map(item => item.id === updated.id ? updated : item)
+					: [...previous, updated]);
+			} else if (patch.sessionDeleted) {
+				revision++;
+				setMainSessions(previous => previous.filter(item => item.id !== patch.sessionId));
+			}
+		};
+		refreshMainSessions();
+		Service.addAgentSessionPatchListener(onPatch);
+		// Read authoritative state after missed events, reconnects or changes from another client.
+		const timer = window.setInterval(refreshMainSessions, 3000);
+		window.addEventListener("focus", refreshMainSessions);
+		return () => {
+			cancelled = true;
+			window.clearInterval(timer);
+			window.removeEventListener("focus", refreshMainSessions);
+			Service.removeAgentSessionPatchListener(onPatch);
+		};
 	}, [active, projectRoot, sessionId, addAlert]);
 
 	const selectMainSession = (id: number) => {
