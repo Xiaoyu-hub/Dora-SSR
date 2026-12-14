@@ -82,6 +82,7 @@ import { getResourceTreeReconcileDirectories } from './ResourceTreeSync';
 import AudioPreviewCard from './AudioPreviewCard';
 import {useWebPackage} from './WebPackage/useWebPackage';
 import ExportDialog from './WebPackage/ExportDialog';
+import {getLanguageForFile} from './MonacoFileLanguage';
 import { getGodotProjectTemplate, isGodotProjectType, type GodotProjectType } from './GodotProjectTemplate';
 import { godotFileTypes, getGodotFileTemplate, getGodotFileLanguage, type GodotFileType } from './GodotFiles';
 import { formatGodotDiagnostics } from './GodotDiagnostics';
@@ -1460,6 +1461,8 @@ export default function PersistentDrawerLeft() {
 	}, [files, revealTreeNode, tabIndex]);
 
 	const tabBarOnChange = useCallback((newValue: number) => {
+		setAgentFileOpen(true);
+		setAgentFilesOpen(true);
 		switchTab(newValue, files[newValue]);
 	}, [switchTab, files]);
 
@@ -2535,6 +2538,18 @@ export default function PersistentDrawerLeft() {
 					}
 				}
 
+				// App owns the disk snapshot and dirty workspace buffer together. Updating
+				// Monaco in a second global listener would replace unsaved text first.
+				const editingFile = nextFiles.find(item => item.key === file);
+				const monacoRuntime = peekMonacoRuntime();
+				if (monacoRuntime && (editingFile === undefined || editingFile.contentModified === null)) {
+					const {monaco} = monacoRuntime;
+					const uri = monaco.Uri.file(file);
+					const model = monaco.editor.getModel(uri);
+					if (model) {
+						if (model.getValue() !== content) model.setValue(content);
+					} else monaco.editor.createModel(content, getLanguageForFile(file), uri);
+				}
 				const existingIndex = nextFiles.findIndex(f => f.key === file);
 				if (existingIndex >= 0) {
 					if (path.extname(file).toLowerCase() === ".model") {
