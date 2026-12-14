@@ -830,7 +830,7 @@ export default function PersistentDrawerLeft() {
 	const workspaceSessions = useWorkspaceSessions(activeLayoutFile?.key, activeLayoutFile?.folder ?? false);
 	const {selectSession: selectWorkspaceSession} = workspaceSessions;
 	const [projectChatOpen, setProjectChatOpen] = useState(false);
-	const fullProjectChat = !!activeLayoutFile?.agentSessionId && (activeLayoutFile.workspaceView ?? "agent") === "agent";
+	const fullProjectChat = activeLayoutFile?.agentSessionId !== undefined && (activeLayoutFile.workspaceView ?? "agent") === "agent";
 	const hasProjectChat = workspaceSessions.project !== undefined && (!activeLayoutFile?.folder || fullProjectChat);
 	const projectChatWidth = winSize.width >= 1200 && hasProjectChat && !fullProjectChat ? 420 : 0;
 	const compactViewportLayout = winSize.width < compactAgentWidthBreakpoint || winSize.height < compactAgentHeightBreakpoint;
@@ -6133,7 +6133,7 @@ export default function PersistentDrawerLeft() {
 				<>{
 					files.map((file, index) => {
 						const active = tabIndex === index;
-						if (file.agentSessionId) {
+						if (file.agentSessionId !== undefined) {
 							if ((file.workspaceView ?? "agent") === "agent") return null;
 							return <Main
 								open
@@ -6705,8 +6705,11 @@ export default function PersistentDrawerLeft() {
 						const active = hasProjectChat && workspaceSessions.project?.root === project.root;
 						const workspace = files.find(file => file.key === project.root && file.folder);
 						return <Box key={project.root} hidden={!active} sx={{height:'100%', pt: !fullProjectChat && !projectChatWidth ? 5 : 0}}>
-							{project.sessionId === undefined ? <ProjectSessionSelector projectRoot={project.root} title={project.title}
-								active={active} onChange={id => selectWorkspaceSession(project.root, id, project.title)} addAlert={addAlert} />
+							{project.sessionId === undefined || project.sessionId === 0 ? <ProjectSessionSelector projectRoot={project.root} title={project.title}
+								active={active} onChange={id => {
+									selectWorkspaceSession(project.root, id, project.title);
+									setFiles(previous => previous.map(file => file.key === project.root ? {...file, agentSessionId:id} : file));
+								}} addAlert={addAlert} />
 								: <ProjectWorkspacePanel active={active && (fullProjectChat || !!projectChatWidth || projectChatOpen)}
 									compact={!fullProjectChat || compactViewportLayout} title={project.title}
 									height={editorHeight - (!fullProjectChat && !projectChatWidth ? 40 : 0)} uploadPath={project.root}

@@ -7,6 +7,7 @@ import { MacScrollbar } from 'mac-scrollbar';
 import { useTranslation } from 'react-i18next';
 import { Color } from './Theme';
 import Info from './Info';
+import * as Service from './Service';
 
 const AgentPanel = React.lazy(() => import('./AgentPanel'));
 const DoraUpload = React.lazy(() => import('./Upload'));
@@ -76,6 +77,7 @@ export default function ProjectWorkspacePanel(props: ProjectWorkspacePanelProps)
 		onOpenLLMConfig,
 	} = props;
 	const hasAgent = agentSessionId !== undefined;
+	const [creatingSession, setCreatingSession] = React.useState(false);
 	const [internalView, setInternalView] = React.useState<WorkspaceView>(() => {
 		if (view) return view;
 		return hasAgent ? "agent" : "upload";
@@ -195,7 +197,14 @@ export default function ProjectWorkspacePanel(props: ProjectWorkspacePanelProps)
 				{hasAgent && !props.externalAgent && (currentView === "agent" || mountedViews.has("agent")) ? (
 					<Box sx={{ display: currentView === "agent" ? "block" : "none", height: "100%" }}>
 						<React.Suspense fallback={<PanelFallback />}>
-							<AgentPanel
+							{agentSessionId === 0 ? <Box sx={{p: 3}}><Button disabled={creatingSession} onClick={() => {
+								if (creatingSession) return;
+								setCreatingSession(true);
+								void Service.agentSessionCreate({projectRoot: uploadPath, title, newSession: true}).then(result => {
+									if (result.success) props.onAgentSessionChange?.(result.session.id);
+									else addAlert?.(result.message, "error");
+								}).catch(error => addAlert?.(String(error), "error")).finally(() => setCreatingSession(false));
+							}}>{t("agent.newMainSession")}</Button></Box> : <AgentPanel
 								key={agentSessionId}
 								onMainSessionChange={props.onAgentSessionChange}
 								active={active && currentView === "agent"}
@@ -212,7 +221,7 @@ export default function ProjectWorkspacePanel(props: ProjectWorkspacePanelProps)
 								onOpenFile={onOpenFile}
 								onRepositoryFilesChanged={onRepositoryFilesChanged}
 								onOpenLLMConfig={onOpenLLMConfig}
-							/>
+							/>}
 						</React.Suspense>
 					</Box>
 				) : null}

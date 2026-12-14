@@ -98,7 +98,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 	const HISTORY_VISIBLE_ROUNDS = 10;
 	const CURRENT_STEPS_VISIBLE_COUNT = 80;
 	const { t } = useTranslation();
-	const { active = true, compact = false, sessionId, projectRoot, title, height, showHeader = true, initialPrompt, addAlert, onInitialPromptConsumed, onRollbackComplete, onOpenFile, onOpenLLMConfig } = props;
+	const { active = true, compact = false, sessionId, projectRoot, title, height, showHeader = true, initialPrompt, addAlert, onInitialPromptConsumed, onRollbackComplete, onOpenFile, onOpenLLMConfig, onMainSessionChange } = props;
 	const [initialSnapshot] = useState(() => getAgentSessionSnapshot(sessionId));
 	const [selectedSessionId, setSelectedSessionId] = useState(sessionId);
 	const [hydratingSessionId, setHydratingSessionId] = useState<number | null>(
@@ -497,8 +497,15 @@ export default function AgentPanel(props: AgentPanelProps) {
 
 			if (patches.some(patch => patch.sessionDeleted)) {
 				deleteAgentSessionSnapshot(selectedSessionId);
-				selectSession(sessionId);
-				void refresh(false, sessionId);
+				try { window.localStorage.removeItem(draftKey(selectedSessionId)); } catch { /* Storage may be unavailable. */ }
+				void Service.agentSessionList({projectRoot}).then(result => {
+					if (!result.success) { addAlert?.(result.message, "error"); return; }
+					const mains = normalizeList<Service.AgentSession>(result.sessions);
+					if (mains.some(item => item.id === sessionId)) {
+						selectSession(sessionId);
+						void refresh(false, sessionId);
+					} else onMainSessionChange?.(mains[0]?.id ?? 0);
+				}).catch(error => addAlert?.(String(error), "error"));
 				return;
 			}
 
@@ -568,7 +575,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 			if (flushTimer !== null) window.clearTimeout(flushTimer);
 			queuedPatches = [];
 		};
-	}, [active, refresh, selectSession, selectedSessionId, sessionId]);
+	}, [active, refresh, selectSession, selectedSessionId, sessionId, draftKey, projectRoot, onMainSessionChange, addAlert]);
 
 	useEffect(() => {
 		setVisibleHistoryRounds(HISTORY_VISIBLE_ROUNDS);
