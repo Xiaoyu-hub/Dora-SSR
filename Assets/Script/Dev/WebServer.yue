@@ -2228,16 +2228,15 @@ extentionLevels =
 	xml: 1
 	lua: 0
 
-isWorkspaceAssetDir = (path, dir) ->
-	dir not in [".upload", ".download", ".www", ".build", ".git", ".cache", ".godot", ".native-export", "node_modules"] and not isIDEWebViewProfilePath Path(path, dir)
-
 visitAssets = (path, workspace, builtin, recursive = true) ->
 	children = nil
 	dirs = Content\getDirs path
 	for dir in *dirs
 		dirPath = Path path, dir
 		if workspace
-			continue unless isWorkspaceAssetDir path, dir
+			if dir in [".upload", ".download", ".www", ".build", ".git", ".cache", ".godot", ".native-export", "node_modules"]
+				continue
+			continue if isIDEWebViewProfilePath dirPath
 		elseif dir == ".git" or dir == ".godot"
 			continue
 		children = [] unless children
@@ -2307,8 +2306,10 @@ HttpServer\post "/agent/projects", ->
 		dirs = Content\getDirs path
 		table.sort dirs
 		for dir in *dirs
-			continue unless isWorkspaceAssetDir path, dir
+			if dir in [".upload", ".download", ".www", ".build", ".git", ".cache", ".godot", ".native-export", "node_modules"]
+				continue
 			dirPath = Path path, dir
+			continue if isIDEWebViewProfilePath dirPath
 			if isProjectRootDir dirPath
 				projects[] = {projectRoot: dirPath, title: dir}
 			visit dirPath
