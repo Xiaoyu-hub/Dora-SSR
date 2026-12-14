@@ -77,6 +77,8 @@ Choose **Agents** in the resource sidebar to browse projects and their main conv
 
 Use **New conversation** above the chat to start an independent main session in the same project. The conversation selector returns to an existing session without creating another one. Each conversation keeps its own messages, memory, living plan, questionnaire, queued inputs, draft and Local Agent resume identity. Project files remain shared. Existing conversations and their original memory stay available after upgrading.
 
+When editing a project file, its conversations appear beside the editor. Switching to a file in another project restores that project's last viewed conversation; on the first visit, the most recently updated conversation is selected. A project with no conversations offers **New conversation**. On smaller screens, use **Project conversation** to open the chat and its close button to return to the file. Opening or switching conversations keeps your current file in place; explicit file links open their target files.
+
 Use **Delete conversation** to remove the selected main conversation and its task tree. Running tasks stop before deletion completes; if stopping fails or takes too long, the conversation remains and the error is shown. Other conversations and project files are kept. Deleting the selected conversation opens a remaining one; deleting the last one shows **New conversation**.
 
 <DocScreenshot src={modelsImage} width={1900} height={710} alt="Agent Configuration dialog with LLM API and Local Agent tabs and an Add button" />

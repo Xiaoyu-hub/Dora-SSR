@@ -59,6 +59,8 @@ import FolderOpenIcon from '@mui/icons-material/FolderOpen';
 import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import EngineConfigDialog, { type EngineConfigTab } from './EngineConfigDialog';
 import ProjectWorkspacePanel from './ProjectWorkspacePanel';
+import ProjectSessionSelector from './ProjectSessionSelector';
+import {useWorkspaceSessions} from './WorkspaceSessions';
 import ProjectSessionNavigation from './ProjectSessionNavigation';
 import ForumIcon from '@mui/icons-material/Forum';
 import { createEmptyActionDocument, writeLegacyModel } from './ActionEditor';
@@ -827,6 +829,12 @@ export default function PersistentDrawerLeft() {
 	const windowWidthRef = useRef(winSize.width);
 	const viewportHeightRef = useRef(winSize.height);
 	const activeLayoutFile = tabIndex !== null ? files.at(tabIndex) : undefined;
+	const workspaceSessions = useWorkspaceSessions(activeLayoutFile?.key, activeLayoutFile?.folder ?? false);
+	const {selectSession: selectWorkspaceSession} = workspaceSessions;
+	const [projectChatOpen, setProjectChatOpen] = useState(false);
+	const fullProjectChat = activeLayoutFile?.agentSessionId !== undefined && (activeLayoutFile.workspaceView ?? "agent") === "agent";
+	const hasProjectChat = workspaceSessions.project !== undefined && (!activeLayoutFile?.folder || fullProjectChat);
+	const projectChatWidth = winSize.width >= 1200 && hasProjectChat && !fullProjectChat ? 420 : 0;
 	const compactViewportLayout = winSize.width < compactAgentWidthBreakpoint || winSize.height < compactAgentHeightBreakpoint;
 	const compactAgentLayout = compactViewportLayout
 		&& activeLayoutFile !== undefined
@@ -840,7 +848,7 @@ export default function PersistentDrawerLeft() {
 	const drawerToggleLabel = narrowLayout
 		? t(drawerOpen ? "action.closeResourcePanel" : "action.openResourcePanel")
 		: t(drawerOpen ? "action.enterEditorFullscreen" : "action.exitEditorFullscreen");
-	const editorWidth = winSize.width - (drawerOpen && !narrowLayout ? drawerWidth : 0);
+	const editorWidth = winSize.width - (drawerOpen && !narrowLayout ? drawerWidth : 0) - projectChatWidth;
 	const editorHeight = winSize.height - appBarHeight - statusBarHeight;
 	const showFullLogo = drawerWidth > 235;
 	const onSplitterResizeEnd = useCallback((sizes: number[]) => {
@@ -1548,15 +1556,20 @@ export default function PersistentDrawerLeft() {
 			}
 			return false;
 		}
-		const createRes = options?.sessionId !== undefined ? {success: true as const, session: {id: options.sessionId}} : await Service.agentSessionCreate({
-			projectRoot: rootRes.projectRoot,
-			title: rootRes.title,
-		});
-		if (!createRes.success) {
-			addAlert(createRes.message, "error");
-			return false;
+		let selectedSessionId = options?.sessionId ?? workspaceSessions.projects[rootRes.projectRoot]?.sessionId;
+		if (selectedSessionId === undefined) {
+			const createRes = await Service.agentSessionCreate({
+				projectRoot: rootRes.projectRoot,
+				title: rootRes.title,
+			});
+			if (!createRes.success) {
+				addAlert(createRes.message, "error");
+				return false;
+			}
+			selectedSessionId = createRes.session.id;
 		}
 		const normalizedTitle = rootRes.title ?? path.basename(rootRes.projectRoot);
+		selectWorkspaceSession(rootRes.projectRoot, selectedSessionId, normalizedTitle);
 		const tabKey = rootRes.projectRoot;
 		const existingIndex = files.findIndex(file => file.key === tabKey);
 		if (existingIndex >= 0) {
@@ -1564,7 +1577,7 @@ export default function PersistentDrawerLeft() {
 				...files[existingIndex],
 				title: normalizedTitle,
 				folder: true,
-				agentSessionId: createRes.session.id,
+				agentSessionId: selectedSessionId,
 				workspaceView: "agent",
 			};
 			setFiles(prev => prev.map((file, index) => index === existingIndex ? updatedFile : file));
@@ -1579,7 +1592,7 @@ export default function PersistentDrawerLeft() {
 			folder: true,
 			status: "normal",
 			onMount: () => { },
-			agentSessionId: createRes.session.id,
+			agentSessionId: selectedSessionId,
 			workspaceView: "agent",
 		};
 		setFiles(prev => {
@@ -1588,7 +1601,7 @@ export default function PersistentDrawerLeft() {
 			return next;
 		});
 		return true;
-	}, [addAlert, files, switchTab, t]);
+	}, [addAlert, files, switchTab, t, selectWorkspaceSession, workspaceSessions.projects]);
 
 	const persistFirstProjectTourCompletion = useCallback(async () => {
 		try {
@@ -1619,12 +1632,13 @@ export default function PersistentDrawerLeft() {
 		const rootRes = await Service.agentProjectRoot({path: entryPath ?? projectPath, isDir: entryPath === undefined});
 		if (!rootRes.success) throw new Error(rootRes.message ?? "Could not identify the project");
 		const tabKey = rootRes.found && rootRes.projectRoot ? rootRes.projectRoot : projectPath;
-		let agentSessionId = files.find(file => file.key === tabKey)?.agentSessionId;
+		let agentSessionId = workspaceSessions.projects[tabKey]?.sessionId ?? files.find(file => file.key === tabKey)?.agentSessionId;
 		if (rootRes.found && rootRes.projectRoot && agentSessionId === undefined) {
 			const result = await Service.agentSessionCreate({projectRoot: rootRes.projectRoot, title: rootRes.title});
 			if (!result.success) throw new Error(result.message ?? "Could not open the project workspace");
 			agentSessionId = result.session.id;
 		}
+		if (agentSessionId !== undefined) selectWorkspaceSession(tabKey, agentSessionId, rootRes.title ?? path.basename(tabKey));
 		setFiles(prev => {
 			const existingIndex = prev.findIndex(file => file.key === tabKey);
 			const file: EditingFile = {
@@ -1635,7 +1649,7 @@ export default function PersistentDrawerLeft() {
 			switchTab(existingIndex >= 0 ? existingIndex : next.length - 1, file);
 			return next;
 		});
-	}, [files, switchTab]);
+	}, [files, switchTab, selectWorkspaceSession, workspaceSessions.projects]);
 
 	const onFixLog = useCallback(async (request: LogFixRequest) => {
 		setOpenLog(null);
@@ -1679,6 +1693,7 @@ export default function PersistentDrawerLeft() {
 		}
 		const initialPrompt = request.message;
 		const normalizedTitle = rootRes.title ?? path.basename(rootRes.projectRoot);
+		selectWorkspaceSession(rootRes.projectRoot, createRes.session.id, normalizedTitle);
 		const tabKey = rootRes.projectRoot;
 		const existingIndex = files.findIndex(file => file.key === tabKey);
 		if (existingIndex >= 0) {
@@ -1711,7 +1726,7 @@ export default function PersistentDrawerLeft() {
 			switchTab(next.length - 1, newFile);
 			return next;
 		});
-	}, [addAlert, currentFile, files, switchTab, t]);
+	}, [addAlert, currentFile, files, switchTab, t, selectWorkspaceSession]);
 	useEffect(() => {
 		if (currentFile !== undefined) {
 			const ext = path.extname(currentFile.key).toLowerCase();
@@ -5957,7 +5972,7 @@ export default function PersistentDrawerLeft() {
 							</Stack>
 						</div>
 						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "sessions"}>
-							<ProjectSessionNavigation workingDirectory={writablePath} refreshToken={treeData} active={leftDockTab === "sessions"} selectedSessionId={currentFile?.agentSessionId}
+							<ProjectSessionNavigation workingDirectory={writablePath} refreshToken={treeData} active={leftDockTab === "sessions"} selectedSessionId={workspaceSessions.project?.sessionId ?? currentFile?.agentSessionId}
 								onOpen={(projectRoot, sessionId) => {void openAgentSessionTab(projectRoot, true, {sessionId});}} />
 						</div>
 						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "explorer"}>
@@ -6126,10 +6141,12 @@ export default function PersistentDrawerLeft() {
 						}}
 					>
 					<Box sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+				<Box data-ide-file-pane sx={{width: projectChatWidth ? `calc(100% - ${projectChatWidth}px)` : '100%', height: '100%'}}>
 				<>{
 					files.map((file, index) => {
 						const active = tabIndex === index;
 						if (file.agentSessionId !== undefined) {
+							if ((file.workspaceView ?? "agent") === "agent") return null;
 							return <Main
 								open
 								key={file.key}
@@ -6138,6 +6155,7 @@ export default function PersistentDrawerLeft() {
 							>
 								<DrawerHeader sx={{ minHeight: compactAgentLayout && active ? appBarHeight : 48 }} />
 								<ProjectWorkspacePanel
+									externalAgent
 									active={active}
 									compact={compactViewportLayout && active}
 									title={file.title}
@@ -6683,6 +6701,46 @@ export default function PersistentDrawerLeft() {
 					})
 				}
 				</>
+				</Box>
+				{hasProjectChat && !fullProjectChat && !projectChatWidth ? <Button
+					data-project-chat-toggle aria-expanded={projectChatOpen}
+					onClick={() => setProjectChatOpen(previous => !previous)}
+					sx={{position: 'absolute', top: appBarHeight + 8, right: 12, zIndex: 1100, backgroundColor: Color.BackgroundDark}}
+				>{t("agent.selectSession")}</Button> : null}
+				<Box data-project-chat-pane sx={{position: 'absolute', right: 0, top: appBarHeight, height: editorHeight,
+					width: fullProjectChat ? '100%' : projectChatWidth || 'min(440px, 100%)', zIndex: 1101,
+					borderLeft: `1px solid ${Color.Line}`, backgroundColor: Color.Background,
+					display: hasProjectChat && (fullProjectChat || projectChatWidth || projectChatOpen) ? 'block' : 'none'}}>
+					{!fullProjectChat && !projectChatWidth ? <IconButton aria-label={t("action.close")}
+						onClick={() => setProjectChatOpen(false)} sx={{position:'absolute', right:4, top:4, zIndex:2}}><CloseIcon /></IconButton> : null}
+					{Object.values(workspaceSessions.projects).map(project => {
+						const active = hasProjectChat && workspaceSessions.project?.root === project.root;
+						const workspace = files.find(file => file.key === project.root && file.folder);
+						return <Box key={project.root} hidden={!active} sx={{height:'100%', pt: !fullProjectChat && !projectChatWidth ? 5 : 0}}>
+							{project.sessionId === undefined || project.sessionId === 0 ? <ProjectSessionSelector projectRoot={project.root} title={project.title}
+								active={active} onChange={id => {
+									selectWorkspaceSession(project.root, id, project.title);
+									setFiles(previous => previous.map(file => file.key === project.root ? {...file, agentSessionId:id} : file));
+								}} addAlert={addAlert} />
+								: <ProjectWorkspacePanel active={active && (fullProjectChat || !!projectChatWidth || projectChatOpen)}
+									compact={!fullProjectChat || compactViewportLayout} title={project.title}
+									height={editorHeight - (!fullProjectChat && !projectChatWidth ? 40 : 0)} uploadPath={project.root}
+									repositoryRoot={workspace?.repositoryRoot}
+									repositoryDisplayPath={workspace?.repositoryRoot ? getWorkspaceDisplayPath(workspace.repositoryRoot) : undefined}
+									displayPath={getWorkspaceDisplayPath(project.root)} agentSessionId={project.sessionId}
+									onAgentSessionChange={id => {
+										selectWorkspaceSession(project.root, id, project.title);
+										setFiles(previous => previous.map(file => file.key === project.root ? {...file, agentSessionId:id} : file));
+									}} agentInitialPrompt={workspace?.agentInitialPrompt} view="agent" addAlert={addAlert}
+									onAgentInitialPromptConsumed={() => onAgentInitialPromptConsumed(project.root)}
+									onRollbackComplete={onAgentRollbackComplete} onUploaded={onUploaded}
+									onViewChange={view => {if (view !== "agent") void openProjectWorkspaceTab(project.root, view, undefined, workspace?.repositoryRoot ?? project.root);}}
+									onOpenFile={file => {onAgentOpenFile(project.root, file); setProjectChatOpen(false);}}
+									onOpenProject={onGitOpenProject} onRepositoryFilesChanged={scheduleGitAssetsRefresh}
+									onOpenLLMConfig={openLLMConfig} />}
+						</Box>;
+					})}
+				</Box>
 				{files.length > 0 ? null :
 					<KeyboardShortcuts
 						left={drawerOpen && !narrowLayout ? drawerWidth : 0}
@@ -6715,13 +6773,13 @@ export default function PersistentDrawerLeft() {
 						onClose={() => setAudioPreview(null)}
 					/>
 				) : null}
-				<div style={{ position: 'fixed', left: winSize.width - editorWidth, bottom: statusBarHeight, width: editorWidth, zIndex: 998, transition: 'all 0.2s' }} hidden={!openBottomLog}>
+				<div style={{ position: 'fixed', left: winSize.width - editorWidth - projectChatWidth, bottom: statusBarHeight, width: editorWidth, zIndex: 998, transition: 'all 0.2s' }} hidden={!openBottomLog}>
 					<BottomLog active={openBottomLog} height={editorHeight * 0.3} onFixLog={onFixLog} />
 				</div>
 				{compactAgentLayout ? null : <>
 					<Box sx={{
 						position: 'fixed',
-						left: winSize.width - editorWidth,
+						left: winSize.width - editorWidth - projectChatWidth,
 						bottom: 0,
 						width: editorWidth,
 						height: statusBarHeight,

@@ -36,6 +36,7 @@ interface ProjectWorkspacePanelProps {
 	displayPath?: string;
 	isWorkspaceRoot?: boolean;
 	agentSessionId?: number;
+	externalAgent?: boolean;
 	onAgentSessionChange?: (sessionId: number) => void;
 	agentInitialPrompt?: string;
 	view?: WorkspaceView;
@@ -193,7 +194,7 @@ export default function ProjectWorkspacePanel(props: ProjectWorkspacePanelProps)
 				</Stack>
 			</Box>
 			<Box sx={{ flex: 1, minHeight: 0 }}>
-				{hasAgent && (currentView === "agent" || mountedViews.has("agent")) ? (
+				{hasAgent && !props.externalAgent && (currentView === "agent" || mountedViews.has("agent")) ? (
 					<Box sx={{ display: currentView === "agent" ? "block" : "none", height: "100%" }}>
 						<React.Suspense fallback={<PanelFallback />}>
 							{agentSessionId === 0 ? <Box sx={{p: 3}}><Button disabled={creatingSession} onClick={() => {
