@@ -1535,6 +1535,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 									</Button>
 								) : null}
 								<AgentMessageList
+         onOpenFile={stableOnOpenFile}
 									messages={visibleHistoryMessages}
 									editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 									editDisabled={loading || continueLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING" || (session?.pendingInputs?.length??0)>0}
@@ -1546,6 +1547,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 						{messageGroups.currentPromptMessages.length > 0 ? (
 							<Box>
 								<AgentMessageList
+         onOpenFile={stableOnOpenFile}
 									messages={messageGroups.currentPromptMessages}
 									editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 									editDisabled={loading || continueLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING" || (session?.pendingInputs?.length??0)>0}
@@ -1611,6 +1613,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 								) : null}
 								{visibleSummaryMessages.length > 0 ? (
 									<AgentMessageList
+         onOpenFile={stableOnOpenFile}
 										messages={visibleSummaryMessages}
 										editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 										editDisabled={loading || continueLoadingTaskId !== null || finishHandoffLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING"}

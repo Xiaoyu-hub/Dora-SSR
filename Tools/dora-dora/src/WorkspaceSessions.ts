@@ -14,7 +14,9 @@ export interface WorkspaceProject {
 
 // The work interface owns main-conversation selection, independently of file tabs
 // and of AgentPanel's temporary sub-agent navigation.
-export function useWorkspaceSessions(filePath?: string, isDir = false) {
+export function useWorkspaceSessions(filePath?: string, isDir = false, projectRoot?: string) {
+	filePath = projectRoot ?? filePath;
+	isDir = projectRoot !== undefined || isDir;
 	const [projects, setProjects] = useState<Record<string, WorkspaceProject>>({});
 	const [resolved, setResolved] = useState<{filePath: string; root: string}>();
 	const selectSession = useCallback((root: string, sessionId: number, title: string) => {
