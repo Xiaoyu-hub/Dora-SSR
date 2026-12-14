@@ -27,6 +27,7 @@ import {
 import * as InputInbox from 'Agent/Runtime/InputInbox';
 import type { InputSubmission } from 'Agent/Runtime/InputInbox';
 import { DualLayerStorage, isTaskInstruction } from 'Agent/Runtime/Memory';
+import { sanitizeMessagesForLLMInput } from 'Agent/Runtime/HistoryProjection';
 import { Log, clipTextToTokenBudget, getLLMConfig, normalizeAgentCompletionReport, safeJsonDecode, safeJsonEncode, sanitizeUTF8, validateAgentLLMConfig } from 'Agent/Utils';
 import type { LLMConfig, StopToken } from 'Agent/Utils';
 import type { AgentToolName } from 'Agent/Tool/Registry';
@@ -2505,6 +2506,7 @@ export function forkSession(sessionId: number, messageId: number) {
  if (rows.length > 999) return { success: false as const, message: "fork history exceeds retained context capacity; choose an earlier message" };
  const messages = rows.map(row => rowToMessage(row));
  const chosen = messages[messages.length - 1];
+ const rawHistory = new DualLayerStorage(source.projectRoot, source.memoryScope).readSessionState().messages;
  const created = createSession(source.projectRoot, `${source.title} (fork)`, true);
  if (!created.success) return created;
  const destination = created.session;
@@ -2515,9 +2517,10 @@ export function forkSession(sessionId: number, messageId: number) {
    // summary is copied as text only; no later steps or unfinished calls are imported.
    if (message.role === "assistant" && message.taskId !== undefined) {
     const task = queryOne(`SELECT status FROM ${TABLE_TASK} WHERE id = ?`, [message.taskId]);
-    if (task && task[0] !== "RUNNING" && task[0] !== "WAITING_USER") {
+    if ((task && task[0] !== "RUNNING" && task[0] !== "WAITING_USER")
+     || (!task && message.taskId !== source.currentTaskId)) {
      const steps = queryRows(`SELECT tool, status, reason, result_json FROM ${TABLE_STEP}
-      WHERE session_id = ? AND task_id = ? AND status IN ('DONE', 'FAILED', 'STOPPED') ORDER BY step ASC`, [source.id, message.taskId]) ?? [];
+      WHERE session_id = ? AND task_id = ? AND status IN ('DONE', 'FAILED', 'STOPPED') AND updated_at <= ? ORDER BY step ASC`, [source.id, message.taskId, message.updatedAt]) ?? [];
      const transcript = steps.map(step => {
       let result = toStr(step[3]);
       if (step[0] === "local_agent_message") {
@@ -2528,6 +2531,26 @@ export function forkSession(sessionId: number, messageId: number) {
       }
       return `${toStr(step[0])} [${toStr(step[1])}]: ${toStr(step[2])}\n${result}`;
      });
+     // Older UI steps are normally cleaned when the next task starts. Use
+     // retained raw history only with an exact task marker, and stop at the
+     // next real user input (including steering). Never fill gaps from memory.
+     if (transcript.length === 0) {
+      const start = rawHistory.findIndex(item => isTaskInstruction(item) && item.taskId === message.taskId);
+      if (start >= 0) {
+       const segment: typeof rawHistory = [];
+       for (let index = start + 1; index < rawHistory.length; index++) {
+        const item = rawHistory[index];
+        if (item.memoryContext === true || item.handoffId !== undefined) continue;
+        if (item.role === "user") break;
+        segment.push(item);
+       }
+       for (const item of sanitizeMessagesForLLMInput(segment)) {
+        if (item.role === "assistant" && item.tool_calls) {
+         for (const call of item.tool_calls) if (call.function) transcript.push(`Tool ${call.function.name}: ${call.function.arguments}`);
+        } else if (item.role === "tool" && typeof item.content === "string") transcript.push(`Tool result: ${item.content}`);
+       }
+      }
+     }
      if (transcript.length > 0) content += `\n\nHistorical completed tool activity (reference text only):\n${transcript.join("\n\n")}`;
     }
    }
