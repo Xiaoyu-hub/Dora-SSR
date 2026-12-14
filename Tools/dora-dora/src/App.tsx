@@ -1554,16 +1554,20 @@ export default function PersistentDrawerLeft() {
 			}
 			return false;
 		}
-		const createRes = await Service.agentSessionCreate({
-			projectRoot: rootRes.projectRoot,
-			title: rootRes.title,
-		});
-		if (!createRes.success) {
-			addAlert(createRes.message, "error");
-			return false;
+		let selectedSessionId = workspaceSessions.projects[rootRes.projectRoot]?.sessionId;
+		if (selectedSessionId === undefined) {
+			const createRes = await Service.agentSessionCreate({
+				projectRoot: rootRes.projectRoot,
+				title: rootRes.title,
+			});
+			if (!createRes.success) {
+				addAlert(createRes.message, "error");
+				return false;
+			}
+			selectedSessionId = createRes.session.id;
 		}
 		const normalizedTitle = rootRes.title ?? path.basename(rootRes.projectRoot);
-		selectWorkspaceSession(rootRes.projectRoot, createRes.session.id, normalizedTitle);
+		selectWorkspaceSession(rootRes.projectRoot, selectedSessionId, normalizedTitle);
 		const tabKey = rootRes.projectRoot;
 		const existingIndex = files.findIndex(file => file.key === tabKey);
 		if (existingIndex >= 0) {
@@ -1571,7 +1575,7 @@ export default function PersistentDrawerLeft() {
 				...files[existingIndex],
 				title: normalizedTitle,
 				folder: true,
-				agentSessionId: createRes.session.id,
+				agentSessionId: selectedSessionId,
 				workspaceView: "agent",
 			};
 			setFiles(prev => prev.map((file, index) => index === existingIndex ? updatedFile : file));
@@ -1586,7 +1590,7 @@ export default function PersistentDrawerLeft() {
 			folder: true,
 			status: "normal",
 			onMount: () => { },
-			agentSessionId: createRes.session.id,
+			agentSessionId: selectedSessionId,
 			workspaceView: "agent",
 		};
 		setFiles(prev => {
@@ -1595,7 +1599,7 @@ export default function PersistentDrawerLeft() {
 			return next;
 		});
 		return true;
-	}, [addAlert, files, switchTab, t, selectWorkspaceSession]);
+	}, [addAlert, files, switchTab, t, selectWorkspaceSession, workspaceSessions.projects]);
 
 	const persistFirstProjectTourCompletion = useCallback(async () => {
 		try {
@@ -1626,7 +1630,7 @@ export default function PersistentDrawerLeft() {
 		const rootRes = await Service.agentProjectRoot({path: entryPath ?? projectPath, isDir: entryPath === undefined});
 		if (!rootRes.success) throw new Error(rootRes.message ?? "Could not identify the project");
 		const tabKey = rootRes.found && rootRes.projectRoot ? rootRes.projectRoot : projectPath;
-		let agentSessionId = files.find(file => file.key === tabKey)?.agentSessionId;
+		let agentSessionId = workspaceSessions.projects[tabKey]?.sessionId ?? files.find(file => file.key === tabKey)?.agentSessionId;
 		if (rootRes.found && rootRes.projectRoot && agentSessionId === undefined) {
 			const result = await Service.agentSessionCreate({projectRoot: rootRes.projectRoot, title: rootRes.title});
 			if (!result.success) throw new Error(result.message ?? "Could not open the project workspace");
@@ -1643,7 +1647,7 @@ export default function PersistentDrawerLeft() {
 			switchTab(existingIndex >= 0 ? existingIndex : next.length - 1, file);
 			return next;
 		});
-	}, [files, switchTab, selectWorkspaceSession]);
+	}, [files, switchTab, selectWorkspaceSession, workspaceSessions.projects]);
 
 	const onFixLog = useCallback(async (request: LogFixRequest) => {
 		setOpenLog(null);
@@ -6706,6 +6710,8 @@ export default function PersistentDrawerLeft() {
 								: <ProjectWorkspacePanel active={active && (fullProjectChat || !!projectChatWidth || projectChatOpen)}
 									compact={!fullProjectChat || compactViewportLayout} title={project.title}
 									height={editorHeight - (!fullProjectChat && !projectChatWidth ? 40 : 0)} uploadPath={project.root}
+									repositoryRoot={workspace?.repositoryRoot}
+									repositoryDisplayPath={workspace?.repositoryRoot ? getWorkspaceDisplayPath(workspace.repositoryRoot) : undefined}
 									displayPath={getWorkspaceDisplayPath(project.root)} agentSessionId={project.sessionId}
 									onAgentSessionChange={id => {
 										selectWorkspaceSession(project.root, id, project.title);
@@ -6713,7 +6719,7 @@ export default function PersistentDrawerLeft() {
 									}} agentInitialPrompt={workspace?.agentInitialPrompt} view="agent" addAlert={addAlert}
 									onAgentInitialPromptConsumed={() => onAgentInitialPromptConsumed(project.root)}
 									onRollbackComplete={onAgentRollbackComplete} onUploaded={onUploaded}
-									onViewChange={view => {if (view !== "agent") void openProjectWorkspaceTab(project.root, view);}}
+									onViewChange={view => {if (view !== "agent") void openProjectWorkspaceTab(project.root, view, undefined, workspace?.repositoryRoot ?? project.root);}}
 									onOpenFile={file => {onAgentOpenFile(project.root, file); setProjectChatOpen(false);}}
 									onOpenProject={onGitOpenProject} onRepositoryFilesChanged={scheduleGitAssetsRefresh}
 									onOpenLLMConfig={openLLMConfig} />}
