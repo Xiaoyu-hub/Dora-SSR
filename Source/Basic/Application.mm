@@ -205,6 +205,9 @@ static NSString* ideEditingShortcutScript() {
 @property(strong) NSButton* stopButton;
 @property(strong) NSButton* reloadButton;
 @property(copy) NSString* pendingRun;
+@property(copy) NSString* workView;
+@property(copy) NSString* requestedWorkView;
+@property BOOL workViewReady;
 @property BOOL loaded;
 @property BOOL visible;
 @property(strong) id keyMonitor;
@@ -218,6 +221,7 @@ static NSString* ideEditingShortcutScript() {
 - (void)reload;
 - (void)detach;
 - (void)focusEngine;
+- (void)requestWorkView:(NSString*)view;
 @end
 
 @implementation DoraIDEHost
@@ -239,6 +243,7 @@ static NSString* ideEditingShortcutScript() {
  self = [super init];
  if (!self) return nil;
  _window = window;
+ _workView = @"ide";
  NSView* root = window.contentView;
  _overlay = [[DoraIDEOverlay alloc] initWithFrame:root.bounds];
  _overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -251,7 +256,7 @@ static NSString* ideEditingShortcutScript() {
  _menu.identifier = @"DoraNativeUI"; _menu.hidden = YES;
  _switchButton = [self button:@"IDE" action:@selector(switchMode)];
  BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
- _stopButton = [self button:zh ? @"关闭" : @"Close" action:@selector(stop)];
+ _stopButton = [self button:@"Agent" action:@selector(switchSecondary)];
  _reloadButton = [self button:zh ? @"重载" : @"Reload" action:@selector(reload)];
  for (NSButton* button in @[_switchButton, _reloadButton, _stopButton]) {
   [_menu addArrangedSubview:button];
@@ -266,7 +271,7 @@ static NSString* ideEditingShortcutScript() {
  [NSLayoutConstraint activateConstraints:@[
   [_handle.leadingAnchor constraintEqualToAnchor:_overlay.leadingAnchor],
   [_handle.centerYAnchor constraintEqualToAnchor:_overlay.centerYAnchor],
-  [_handle.widthAnchor constraintEqualToConstant:20], [_handle.heightAnchor constraintEqualToConstant:60],
+  [_handle.widthAnchor constraintEqualToConstant:20], [_handle.heightAnchor constraintEqualToConstant:84],
   [_menu.leadingAnchor constraintEqualToAnchor:_handle.trailingAnchor constant:2],
   [_menu.centerYAnchor constraintEqualToAnchor:_overlay.centerYAnchor], [_menu.widthAnchor constraintEqualToConstant:94]]];
  [root addSubview:_overlay];
@@ -335,10 +340,11 @@ static NSString* ideEditingShortcutScript() {
 - (void)windowResigned:(NSNotification*)notification { _toggleKeyHeld = NO; }
 - (void)updateControls {
  BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
- [self setTitle:_visible ? (zh ? @"引擎" : @"Engine") : @"IDE" forButton:_switchButton];
- [self setTitle:_visible ? @"M\nE\nN\nU" : @"I\nD\nE" forButton:_handle];
- _stopButton.hidden = !_visible;
- _reloadButton.hidden = !_visible;
+ [self setTitle:_visible ? (zh ? @"仓库" : @"Repository") : @"IDE" forButton:_switchButton];
+ [self setTitle:_visible && [_workView isEqualToString:@"agent"] ? @"IDE" : @"Agent" forButton:_stopButton];
+ [self setTitle:zh ? @"切\n换" : @"S\nW\nI\nT\nC\nH" forButton:_handle];
+ _stopButton.hidden = NO;
+ _reloadButton.hidden = YES;
 }
 - (void)collapseMenu {
  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(collapseMenu) object:nil];
@@ -359,12 +365,21 @@ static NSString* ideEditingShortcutScript() {
   }
 }
 - (void)toggleMenu {
- if (!_visible) { [self show]; return; }
  if (!_menu.hidden) { [self collapseMenu]; return; }
  [self updateControls]; _menu.hidden = NO;
  [self performSelector:@selector(collapseMenu) withObject:nil afterDelay:3.5];
 }
-- (void)switchMode { if (_visible) [self hide]; else [self show]; }
+- (void)switchMode { if (_visible) [self stop]; else [self requestWorkView:@"ide"]; }
+- (void)switchSecondary { [self requestWorkView:_visible && [_workView isEqualToString:@"agent"] ? @"ide" : @"agent"]; }
+- (void)requestWorkView:(NSString*)view {
+ _requestedWorkView = view;
+ [self cancelComposition];
+ [self show];
+ if (_workViewReady) {
+  NSString* script = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('dora-ide-view',{detail:'%@'}))", view];
+  [_view evaluateJavaScript:script completionHandler:nil];
+ }
+}
 - (void)ensureView {
  if (_view) return;
  WKWebViewConfiguration* config = [[WKWebViewConfiguration alloc] init];
@@ -398,7 +413,7 @@ static NSString* ideEditingShortcutScript() {
  Dora::Singleton<Dora::Application>::shared().setIDEWebViewVisible(true);
  [NSApp activateIgnoringOtherApps:YES];
  [_window makeKeyAndOrderFront:nil]; [_window makeFirstResponder:_view];
- if (!_loaded) { _loaded = YES; [_view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://localhost:8866/"]]]; }
+ if (!_loaded) { _loaded = YES; _workViewReady = NO; [_view loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"http://localhost:8866/"]]]; }
  [self updateControls]; [self collapseMenu]; ideState(@"visible");
 }
 - (void)hide {
@@ -410,7 +425,7 @@ static NSString* ideEditingShortcutScript() {
 }
 - (void)releaseView {
  WKWebView* closing = _view;
- _view = nil; _loaded = NO;
+ _view = nil; _loaded = NO; _workViewReady = NO;
  [closing stopLoading];
  [closing.configuration.userContentController removeScriptMessageHandlerForName:@"doraIDERun"];
  [closing.configuration.userContentController removeScriptMessageHandlerForName:@"doraIDEEdit"];
@@ -418,7 +433,7 @@ static NSString* ideEditingShortcutScript() {
  [closing removeFromSuperview];
  // Stop reconnect timers and in-flight warmup before releasing the document.
  // WebKit can retain an old document while navigation/teardown is pending.
- [closing evaluateJavaScript:@"window.__doraIDEClosed=true;window.dispatchEvent(new Event('dora-ide-close'))"
+ [closing evaluateJavaScript:@"window.dispatchEvent(new Event('dora-workspace-flush'));window.__doraIDEClosed=true;window.dispatchEvent(new Event('dora-ide-close'))"
   completionHandler:^(id value, NSError* error) {
    [closing stopLoading]; [closing loadHTMLString:@"" baseURL:nil];
   }];
@@ -439,6 +454,19 @@ static NSString* ideEditingShortcutScript() {
  if (message.webView != _view || !message.frameInfo.mainFrame || ![message.body isKindOfClass:NSString.class]) return;
  NSURL* url = message.frameInfo.request.URL;
  if (![url.host isEqualToString:@"localhost"] || url.port.intValue != 8866 || ![url.scheme isEqualToString:@"http"]) return;
+ if ([message.body isEqualToString:@"dora-ide-view:ready"]) {
+  _workViewReady = YES;
+  if (_requestedWorkView) {
+   NSString* script = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('dora-ide-view',{detail:'%@'}))", _requestedWorkView];
+   [_view evaluateJavaScript:script completionHandler:nil];
+  }
+  return;
+ }
+ if ([message.body isEqualToString:@"dora-ide-view:ide"] || [message.body isEqualToString:@"dora-ide-view:agent"]) {
+  _workView = [message.body substringFromIndex:14];
+  if ([_requestedWorkView isEqualToString:_workView]) _requestedWorkView = nil;
+  [self updateControls]; return;
+ }
  if ([message.name isEqualToString:@"doraIDEEdit"]) {
   NSResponder* responder = _window.firstResponder;
   if (!_visible || ![responder isKindOfClass:NSView.class] || ![(NSView*)responder isDescendantOf:_view]) return;
@@ -535,12 +563,13 @@ void Application::setIDEWebView(const std::string& requestedAction) {
  if (requestedAction == "disable") { [ideHost hide]; closeIDEWebView(); ideState(@"stopped"); return; }
  if (!isWebIDEEnabled()) return;
  const std::string action = requestedAction == "toggle" ? (isIDEWebViewVisible() ? "hide" : "show") : requestedAction;
- if (!ideHost && (action == "attach" || action == "show" || action == "reload")) {
+ if (!ideHost && (action == "attach" || action == "show" || action == "reload" || action == "view-ide" || action == "view-agent")) {
 	 NSWindow* hostWindow = (__bridge NSWindow*)SDL_GetPointerProperty(SDL_GetWindowProperties(_sdlWindow), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);
 	 if (!hostWindow) return;
 	 ideHost = [[DoraIDEHost alloc] initWithWindow:hostWindow];
  }
- if (action == "show") [ideHost show];
+ if (action == "view-ide" || action == "view-agent") [ideHost requestWorkView:action == "view-agent" ? @"agent" : @"ide"];
+ else if (action == "show") [ideHost show];
  else if (action == "hide") [ideHost hide];
  else if (action == "stop") [ideHost stop];
  else if (action == "reload") [ideHost reload];

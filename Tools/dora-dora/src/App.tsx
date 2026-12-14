@@ -26,6 +26,7 @@ import logo from './logo.svg';
 import EngineUpdate from './EngineUpdate';
 import { TransitionGroup } from 'react-transition-group';
 import * as Service from './Service';
+import { listenNativeWorkView, reportNativeWorkView, NativeWorkView } from './NativeIDERun';
 import { uploadFile } from './UploadFile';
 import { EditorDebounce } from './EditorDebounce';
 import { AppBar, DrawerHeader, Entry, Main, PlayControl, PlayControlMode, StyledStack } from './Frame';
@@ -813,6 +814,7 @@ export default function PersistentDrawerLeft() {
 	const viewportHeightRef = useRef(winSize.height);
 	const activeLayoutFile = tabIndex !== null ? files.at(tabIndex) : undefined;
 	const editingRestored = useRef(false);
+	const [workspaceReady, setWorkspaceReady] = useState(false);
 	const [workspaceLayout, setWorkspaceLayout] = useState<"ide" | "agent">("ide");
 	const agentLayout = workspaceLayout === "agent";
 	const [agentProjectRoot, setAgentProjectRoot] = useState<string>();
@@ -1337,6 +1339,7 @@ export default function PersistentDrawerLeft() {
 				}
 				if (editingInfo && Array.isArray(editingInfo.files)) await openEditingInfoFiles(editingInfo);
 				editingRestored.current = true;
+				setWorkspaceReady(true);
 			})();
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5437,15 +5440,24 @@ export default function PersistentDrawerLeft() {
 		setExpandedKeys(previous => appendExpandedKey(previous, currentProjectRoot));
 	}, [agentLayout, currentProjectRoot, revealTreeNode]);
 	const agentTreeRoot = treeData[0] && workspaceSessions.project ? findTreeNode(treeData[0], workspaceSessions.project.root) : null;
-	const switchWorkspaceLayout = () => {
-		if (!agentLayout) {
+	const applyWorkspaceLayout = useCallback((view: NativeWorkView) => {
+		if (view === workspaceLayout) return;
+		if (view === "agent") {
 			setAgentProjectRoot(workspaceSessions.project?.root ?? writablePath);
 			setLeftDockTab("sessions");
 			setAgentFileOpen(false);
 			setAgentFilesOpen(false);
 		} else setLeftDockTab("explorer");
-		setWorkspaceLayout(agentLayout ? "ide" : "agent");
-	};
+		setWorkspaceLayout(view);
+	}, [workspaceLayout, workspaceSessions.project?.root]);
+	const switchWorkspaceLayout = () => applyWorkspaceLayout(agentLayout ? "ide" : "agent");
+	useEffect(() => {
+		if (!workspaceReady) return;
+		return listenNativeWorkView(applyWorkspaceLayout);
+	}, [workspaceReady, applyWorkspaceLayout]);
+	useEffect(() => {
+		if (workspaceReady) reportNativeWorkView(workspaceLayout);
+	}, [workspaceReady, workspaceLayout]);
 
 	const onGitOpenProject = useCallback((projectPath: string) => {
 		void openProjectWorkspaceTab(projectPath, "git").catch(error => addAlert(String(error), "error"));

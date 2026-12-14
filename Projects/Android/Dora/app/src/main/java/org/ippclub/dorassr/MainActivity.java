@@ -178,6 +178,8 @@ public class MainActivity extends DoraSDLActivity {
 	private TextView ideStatusView;
 	private String pendingIdeRun;
 	private boolean ideLoaded = false;
+	private String ideWorkView = "ide", requestedWorkView = null;
+	private boolean workViewReady = false;
 	private boolean ideVisible = false;
 	private boolean ideRequestedVisible = false;
 	private final java.util.ArrayDeque<Runnable> ideInputActions = new java.util.ArrayDeque<>();
@@ -516,6 +518,8 @@ public class MainActivity extends DoraSDLActivity {
 				if (path.equals("/ide/enable")) { setIdeEnabled(visible); return; }
 				if (!ideEnabled) return;
 				switch (path.substring(5)) {
+					case "view-ide": requestWorkView("ide"); collapseSideMenu(); break;
+					case "view-agent": requestWorkView("agent"); collapseSideMenu(); break;
 					case "toggle": toggleIde(); break;
 					case "show": showIde(); collapseSideMenu(); break;
 					case "hide": showEngine(); collapseSideMenu(); break;
@@ -804,13 +808,14 @@ public class MainActivity extends DoraSDLActivity {
 
 		switchModeButton = makeOverlayButton("IDE");
 		switchModeButton.setOnClickListener(v -> {
-			toggleIde();
+			if (ideVisible) stopIdeSession(); else requestWorkView("ide");
+			collapseSideMenu();
 		});
 		sideMenu.addView(switchModeButton);
 
 		stopIdeButton = makeOverlayButton("Close");
 		stopIdeButton.setOnClickListener(v -> {
-			stopIdeSession();
+			requestWorkView(ideVisible && ideWorkView.equals("agent") ? "ide" : "agent");
 			collapseSideMenu();
 		});
 
@@ -853,7 +858,7 @@ public class MainActivity extends DoraSDLActivity {
 		});
 		RelativeLayout.LayoutParams buttonParams = new RelativeLayout.LayoutParams(
 			dp(20),
-			dp(60));
+			dp(84));
 		buttonParams.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
 		buttonParams.addRule(RelativeLayout.CENTER_VERTICAL);
 		buttonParams.leftMargin = 0;
@@ -882,6 +887,18 @@ public class MainActivity extends DoraSDLActivity {
 			public void postMessage(String message) {
 				runOnUiThread(() -> {
 					if (runView != ideWebView || !ideEnabled || !(WEB_IDE_URL.equals(runView.getUrl()) || (WEB_IDE_URL + "/").equals(runView.getUrl()))) return;
+					if (message.equals("dora-ide-view:ready")) {
+						if (!ideRequestedVisible) return;
+						workViewReady = true;
+						if (requestedWorkView != null) applyRequestedWorkView();
+						return;
+					}
+					if (message.equals("dora-ide-view:ide") || message.equals("dora-ide-view:agent")) {
+						if (!ideRequestedVisible) return;
+						ideWorkView = message.substring(14);
+						if (ideWorkView.equals(requestedWorkView)) requestedWorkView = null;
+						updateSideControls(); return;
+					}
 					String[] parts = message.split(":", -1);
 					if (parts.length != 3 || !parts[0].equals("dora-ide-run") || parts[2].isEmpty()) return;
 					if (parts[1].equals("start")) { pendingIdeRun = ideVisible && ideRequestedVisible ? parts[2] : null; return; }
@@ -1280,7 +1297,6 @@ public class MainActivity extends DoraSDLActivity {
 	}
 
 	private void toggleSideMenu() {
-		if (!ideVisible) { showIde(); collapseSideMenu(); return; }
 		if (sideMenuExpanded) {
 			collapseSideMenu();
 		} else {
@@ -1413,6 +1429,17 @@ public class MainActivity extends DoraSDLActivity {
 			if (ideWebView != null) input.hideSoftInputFromWindow(ideWebView.getWindowToken(), 0);
 		}
 	}
+	private void applyRequestedWorkView() {
+		if (ideWebView != null && requestedWorkView != null && workViewReady) {
+			ideWebView.evaluateJavascript("window.dispatchEvent(new CustomEvent('dora-ide-view',{detail:'" + requestedWorkView + "'}))", null);
+		}
+	}
+	private void requestWorkView(String view) {
+		requestedWorkView = view;
+		pendingIdeRun = null;
+		ideRequestedVisible = true;
+		enqueueIdeInputAction(() -> { showIdeAfterCancel(); applyRequestedWorkView(); });
+	}
 	private void showIde() {
 		pendingIdeRun = null;
 		ideRequestedVisible = true;
@@ -1431,6 +1458,7 @@ public class MainActivity extends DoraSDLActivity {
 		nativeIDEState("visible", "");
 		if (!ideLoaded) {
 			ideLoaded = true;
+			workViewReady = false;
 			ideStatusView.setVisibility(View.VISIBLE);
 			ideStatusView.setText("Connecting to Web IDE...");
 			Log.d(TAG, "load " + WEB_IDE_URL);
@@ -1478,9 +1506,12 @@ public class MainActivity extends DoraSDLActivity {
 	}
 	private void stopIdeAfterCancel() {
 		showEngineAfterCancel();
+		workViewReady = false;
 		if (ideWebView != null) {
-			ideWebView.stopLoading();
-			ideWebView.loadUrl("about:blank");
+			final WebView closing = ideWebView;
+			closing.evaluateJavascript("window.dispatchEvent(new Event('dora-workspace-flush'));window.__doraIDEClosed=true;window.dispatchEvent(new Event('dora-ide-close'))", value -> {
+				if (closing == ideWebView && !ideRequestedVisible) { closing.stopLoading(); closing.loadUrl("about:blank"); }
+			});
 		}
 		ideLoaded = false;
 		ideVisible = false;
@@ -1498,17 +1529,19 @@ public class MainActivity extends DoraSDLActivity {
 		if (sideHandleButton == null || sideMenu == null) {
 			return;
 		}
-		sideHandleButton.setText(ideVisible ? "M\nE\nN\nU" : "I\nD\nE");
+		boolean zh = getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+		sideHandleButton.setText(zh ? "切\n换" : "S\nW\nI\nT\nC\nH");
 		if (switchModeButton != null) {
-			switchModeButton.setText(ideVisible ? "Engine" : "IDE");
+			switchModeButton.setText(ideVisible ? (zh ? "仓库" : "Repository") : "IDE");
 			applyOverlayButtonStyle(switchModeButton, false);
 		}
 		if (stopIdeButton != null) {
-			stopIdeButton.setVisibility(ideVisible ? View.VISIBLE : View.GONE);
+			stopIdeButton.setText(ideVisible && ideWorkView.equals("agent") ? "IDE" : "Agent");
+			stopIdeButton.setVisibility(View.VISIBLE);
 			applyOverlayButtonStyle(stopIdeButton, false);
 		}
 		if (reloadButton != null) {
-			reloadButton.setVisibility(ideVisible ? View.VISIBLE : View.GONE);
+			reloadButton.setVisibility(View.GONE);
 			applyOverlayButtonStyle(reloadButton, false);
 		}
 	}

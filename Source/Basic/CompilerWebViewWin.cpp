@@ -163,6 +163,8 @@ bool ideRestoreClipChildren = false;
 bool ideToggleHeld = false;
 uint64_t ideSwitchSerial = 0;
 std::wstring idePendingRun;
+std::wstring ideWorkView = L"ide", ideRequestedWorkView;
+bool ideWorkViewReady = false;
 constexpr UINT_PTR ideMenuTimer = 0xD04A;
 HFONT ideFont = nullptr;
 ComPtr<ICoreWebView2Controller> ideController;
@@ -183,7 +185,9 @@ UINT ideWindowDPI(HWND window) {
 	const UINT dpi = getDPI ? getDPI(window) : 96;
 	return dpi ? dpi : 96;
 }
-const wchar_t* ideHandleText() { return ideVisible ? L"M\nE\nN\nU" : L"I\nD\nE"; }
+const wchar_t* ideHandleText() {
+ return std::string(Dora::Singleton<Dora::Application>::shared().getLocale()).starts_with("zh") ? L"切\n换" : L"S\nW\nI\nT\nC\nH";
+}
 HFONT ideHandleFont(UINT dpi) {
  return CreateFontW(-MulDiv(8, dpi, 96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
   OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,DEFAULT_QUALITY,DEFAULT_PITCH,L"Segoe UI");
@@ -224,7 +228,7 @@ void ideLayout() {
    visible = clipped;
   }
  }
- constexpr int rows = 3;
+ constexpr int rows = 2;
  HDC dc = GetDC(ideHandle);
  HFONT handleFont = ideHandleFont(dpi);
  HGDIOBJ previousFont = SelectObject(dc, handleFont);
@@ -266,8 +270,8 @@ LRESULT CALLBACK ideOverlayProc(HWND window, UINT message, WPARAM wParam, LPARAM
    }
    else {
     const bool zh = std::string(Dora::Singleton<Dora::Application>::shared().getLocale()).starts_with("zh");
-    const wchar_t* labels[] = {zh ? L"引擎" : L"Engine", zh ? L"重载" : L"Reload", zh ? L"关闭" : L"Close"};
-    for (int i = 0; i < 3; ++i) {
+    const wchar_t* labels[] = {ideVisible ? (zh ? L"仓库" : L"Repository") : L"IDE", ideVisible && ideWorkView == L"agent" ? L"IDE" : L"Agent"};
+    for (int i = 0; i < 2; ++i) {
      RECT row{dip(8),dip(12+46*i),bounds.right-dip(8),dip(50+46*i)};
      HBRUSH button = CreateSolidBrush(RGB(54,54,54)); FillRect(dc,&row,button); DeleteObject(button);
      DrawTextW(dc, labels[i],-1,&row,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
@@ -278,14 +282,13 @@ LRESULT CALLBACK ideOverlayProc(HWND window, UINT message, WPARAM wParam, LPARAM
   }
   case WM_LBUTTONUP:
    if (!menu) {
-    if (!ideVisible) Dora::Singleton<Dora::Application>::shared().setIDEWebView("show");
-    else if (IsWindowVisible(ideMenu)) ideCollapseMenu();
+    if (IsWindowVisible(ideMenu)) ideCollapseMenu();
     else { ideLayout(); ShowWindow(ideMenu, SW_SHOWNOACTIVATE); SetTimer(ideWindow,ideMenuTimer,3500,nullptr); }
    } else {
     const int y = (short)HIWORD(lParam);
     const int row = (y - dip(12)) / dip(46);
-    if (ideVisible && y >= dip(12) && row >= 0 && row < 3 && y < dip(50 + 46 * row)) {
-     const char* actions[] = {"hide", "reload", "stop"};
+    if (y >= dip(12) && row >= 0 && row < 2 && y < dip(50 + 46 * row)) {
+     const char* actions[] = {ideVisible ? "stop" : "view-ide", ideVisible && ideWorkView == L"agent" ? "view-ide" : "view-agent"};
      Dora::Singleton<Dora::Application>::shared().setIDEWebView(actions[row]);
     }
     ideCollapseMenu();
@@ -388,7 +391,15 @@ void ideAction(const std::string& action) {
   const auto generation = ideGeneration;
   auto finish = [serial, generation, changing, action]() {
    if (serial != ideSwitchSerial || generation != ideGeneration || !ideWindow) return;
-   if (action == "stop" && ideView) { ideView->Stop(); ideView->Navigate(L"about:blank"); }
+   if (action == "stop" && ideView) {
+    ideWorkViewReady = false;
+    // Flush dirty editor bytes/drafts and retire the socket before navigation.
+    ideView->ExecuteScript(L"window.dispatchEvent(new Event('dora-workspace-flush'));window.__doraIDEClosed=true;window.dispatchEvent(new Event('dora-ide-close'))",
+     Callback<ICoreWebView2ExecuteScriptCompletedHandler>([serial, generation](HRESULT, LPCWSTR) -> HRESULT {
+      if (serial == ideSwitchSerial && generation == ideGeneration && ideView && !ideSessionRequested) { ideView->Stop(); ideView->Navigate(L"about:blank"); }
+      return S_OK;
+     }).Get());
+   }
    if (ideController) ideController->put_IsVisible(FALSE);
    ShowWindow(ideStatus, SW_HIDE);
    SetFocus(ideWindow);
@@ -440,7 +451,7 @@ void ideAction(const std::string& action) {
   ideSessionRequested = true; ideVisible = true;
   ShowWindow(ideWindow, SW_SHOW); SetForegroundWindow(ideWindow);
   if (ideController) { ideController->put_IsVisible(TRUE); ideController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC); }
-  if (ideView && (!ideLoaded || action == "reload")) { ideLoaded = true; ideView->Navigate(L"http://localhost:8866/"); }
+  if (ideView && (!ideLoaded || action == "reload")) { ideLoaded = true; ideWorkViewReady = false; ideView->Navigate(L"http://localhost:8866/"); }
   ideLayout(); ideCollapseMenu(); ideState("visible");
  }
 }
@@ -479,7 +490,7 @@ void Application::closeIDEWebView() {
 	setIDEWebViewVisible(false);
 	if (ideFont) DeleteObject(ideFont);
 	ideFont = nullptr;
-	ideWindow = nullptr; ideStarting = false; ideLoaded = false; ideSessionRequested = false;
+	ideWindow = nullptr; ideStarting = false; ideLoaded = false; ideSessionRequested = false; ideWorkViewReady = false;
 	if (ideCOM) { CoUninitialize(); ideCOM = false; }
 }
 void Application::setIDEWebView(const std::string& requestedAction) {
@@ -488,6 +499,25 @@ void Application::setIDEWebView(const std::string& requestedAction) {
   return;
  }
  if (!isWebIDEEnabled()) return;
+ if (requestedAction == "view-ide" || requestedAction == "view-agent") {
+  ideRequestedWorkView = requestedAction == "view-agent" ? L"agent" : L"ide";
+  if (ideWorkViewReady && ideView && ideVisible) {
+   const auto serial = ++ideSwitchSerial, generation = ideGeneration;
+   ideCancelNativeIME();
+   ideView->CallDevToolsProtocolMethod(L"Input.imeSetComposition", LR"({"text":"","selectionStart":0,"selectionEnd":0})",
+    Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([serial, generation](HRESULT result, LPCWSTR) -> HRESULT {
+     Dora::Singleton<Dora::Application>::shared().invokeInRender([serial, generation, result]() {
+      if (serial != ideSwitchSerial || generation != ideGeneration || !ideView || !ideVisible || ideRequestedWorkView.empty()) return;
+      if (FAILED(result)) { ideState("failed", "Cannot cancel Web IDE composition; reload the IDE before switching."); return; }
+      ideAction("show");
+      const auto script = L"window.dispatchEvent(new CustomEvent('dora-ide-view',{detail:'" + ideRequestedWorkView + L"'}))";
+      ideView->ExecuteScript(script.c_str(), nullptr);
+     });
+     return S_OK;
+    }).Get());
+  } else setIDEWebView("show");
+  return;
+ }
  const std::string action = requestedAction == "toggle" ? (ideVisible ? "hide" : "show") : requestedAction;
 	if (action != "attach" && action != "show" && action != "reload") { ideAction(action); return; }
 	if (!ideWindow) {
@@ -557,6 +587,21 @@ void Application::setIDEWebView(const std::string& requestedAction) {
                      std::wstring url = source ? source : L"", message = value ? value : L"";
                      CoTaskMemFree(source); CoTaskMemFree(value);
                      if (generation != ideGeneration || !url.starts_with(L"http://localhost:8866/")) return S_OK;
+                     if (message == L"dora-ide-view:ready") {
+                      if (!ideSessionRequested) return S_OK;
+                      ideWorkViewReady = true;
+                      if (!ideRequestedWorkView.empty()) {
+                       const auto script = L"window.dispatchEvent(new CustomEvent('dora-ide-view',{detail:'" + ideRequestedWorkView + L"'}))";
+                       ideView->ExecuteScript(script.c_str(), nullptr);
+                      }
+                      return S_OK;
+                     }
+                     if (message == L"dora-ide-view:ide" || message == L"dora-ide-view:agent") {
+                      if (!ideSessionRequested) return S_OK;
+                      ideWorkView = message.substr(14);
+                      if (ideRequestedWorkView == ideWorkView) ideRequestedWorkView.clear();
+                      ideLayout(); return S_OK;
+                     }
                      const std::wstring prefix = L"dora-ide-run:";
                      if (!message.starts_with(prefix)) return S_OK;
                      auto separator = message.find(L':', prefix.size());
