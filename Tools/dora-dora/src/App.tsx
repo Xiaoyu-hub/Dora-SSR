@@ -118,43 +118,25 @@ document.addEventListener("contextmenu", (event) => {
 
 let contentModified = false;
 
-let saveEditingInfo: () => void = () => { };
+let saveEditingInfo: (remote?: boolean) => void = () => { };
+let editingInfoTimer: ReturnType<typeof setTimeout> | undefined;
+const scheduleEditingInfo = () => {
+	if (editingInfoTimer !== undefined) clearTimeout(editingInfoTimer);
+	editingInfoTimer = setTimeout(() => { editingInfoTimer = undefined; saveEditingInfo(false); }, 250);
+};
 let lastSaveEditingInfoTime = Date.now();
 const saveEditingInfoInterval = 10000;
 let lastEditingInfo: Service.EditingInfo | null = null;
 
-const areEditingInfosEqual = (a: Service.EditingInfo | null, b: Service.EditingInfo | null): boolean => {
-	if (a === null && b === null) return true;
-	if (a === null || b === null) return false;
-
-	if (a.index !== b.index) return false;
-	if (a.files.length !== b.files.length) return false;
-
-	for (let i = 0; i < a.files.length; i++) {
-		const fileA = a.files[i];
-		const fileB = b.files[i];
-
-		if (fileA.key !== fileB.key) return false;
-		if (fileA.title !== fileB.title) return false;
-		if (fileA.mdEditing !== fileB.mdEditing) return false;
-		if (fileA.yarnTextEditing !== fileB.yarnTextEditing) return false;
-		if (fileA.bodyTextEditing !== fileB.bodyTextEditing) return false;
-		if (fileA.particleTextEditing !== fileB.particleTextEditing) return false;
-		if (fileA.readOnly !== fileB.readOnly) return false;
-		if (fileA.folder !== fileB.folder) return false;
-		if (fileA.agentSessionId !== fileB.agentSessionId) return false;
-		if (fileA.workspaceView !== fileB.workspaceView) return false;
-		if (fileA.repositoryRoot !== fileB.repositoryRoot) return false;
-
-		if (fileA.position && fileB.position) {
-			if (fileA.position.lineNumber !== fileB.position.lineNumber) return false;
-			if (fileA.position.column !== fileB.position.column) return false;
-		} else if (fileA.position !== fileB.position) {
-			return false;
-		}
-	}
-	return true;
-};
+// Both remote metadata and the synchronous browser snapshot use this same shape.
+const areEditingInfosEqual = (a: Service.EditingInfo | null, b: Service.EditingInfo | null) => JSON.stringify(a) === JSON.stringify(b);
+const editingStorageKey = (root: string) => `dora.editingInfo:${root}`;
+window.addEventListener("pagehide", () => saveEditingInfo(false));
+window.addEventListener("dora-ide-close", () => saveEditingInfo(false));
+window.addEventListener("dora-workspace-flush", () => saveEditingInfo(false));
+document.addEventListener("visibilitychange", () => {
+	if (document.visibilityState === "hidden") saveEditingInfo(false);
+});
 
 setInterval(() => {
 	const now = Date.now();
@@ -830,6 +812,7 @@ export default function PersistentDrawerLeft() {
 	const windowWidthRef = useRef(winSize.width);
 	const viewportHeightRef = useRef(winSize.height);
 	const activeLayoutFile = tabIndex !== null ? files.at(tabIndex) : undefined;
+	const editingRestored = useRef(false);
 	const [workspaceLayout, setWorkspaceLayout] = useState<"ide" | "agent">("ide");
 	const agentLayout = workspaceLayout === "agent";
 	const [agentProjectRoot, setAgentProjectRoot] = useState<string>();
@@ -1332,25 +1315,29 @@ export default function PersistentDrawerLeft() {
 			if (res !== null) {
 				setExpandedKeys([res.key]);
 			}
-			Service.editingInfo().then(res => {
-				const fileParam = new URLSearchParams(window.location.search).get("file");
-				if (fileParam !== null && fileParam !== "") {
-					const normalizedFile = decodeURIComponent(fileParam);
-					const editingInfo: Service.EditingInfo = {
-						index: 0,
-						files: [{
-							key: normalizedFile,
-							title: path.basename(normalizedFile),
-							folder: false,
-							position: { lineNumber: 1, column: 1 },
-						}],
-					};
-					void openEditingInfoFiles(editingInfo);
-				} else if (res.success && res.editingInfo) {
-					const editingInfo: Service.EditingInfo = JSON.parse(res.editingInfo);
-					void openEditingInfoFiles(editingInfo);
+			void (async () => {
+				if (res === null) return;
+				let editingInfo: Service.EditingInfo | undefined;
+				try {
+					const local = window.localStorage.getItem(editingStorageKey(res.key));
+					if (local) editingInfo = JSON.parse(local);
+				} catch { /* Unavailable or invalid local storage: use existing service metadata. */ }
+				if (!editingInfo || !Array.isArray(editingInfo.files)) {
+					try {
+						const saved = await Service.editingInfo();
+						if (saved.success && saved.editingInfo) editingInfo = JSON.parse(saved.editingInfo);
+					} catch { /* A new workspace can start without saved tabs. */ }
 				}
-			});
+				if (editingInfo?.workspaceRoot && editingInfo.workspaceRoot !== res.key) editingInfo = undefined;
+				const fileParam = new URLSearchParams(window.location.search).get("file");
+				if (fileParam) {
+					const key = decodeURIComponent(fileParam);
+					const savedFile = editingInfo?.files?.find(file => file.key === key);
+					editingInfo = {...editingInfo, index: 0, files: [savedFile ?? {key, title: path.basename(key), folder: false}]};
+				}
+				if (editingInfo && Array.isArray(editingInfo.files)) await openEditingInfoFiles(editingInfo);
+				editingRestored.current = true;
+			})();
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
@@ -1416,6 +1403,7 @@ export default function PersistentDrawerLeft() {
 			// Otherwise a quick tab round-trip can remount the editor with the
 			// previous snapshot and overwrite the retained Monaco model.
 			editingFile.contentModified = content !== editingFile.content ? content : null;
+			scheduleEditingInfo();
 			editorDebounce.schedule(editingFile.key, () => {
 				if (model.isDisposed()) return;
 				setModified({ key: editingFile.key, content });
@@ -1765,8 +1753,11 @@ export default function PersistentDrawerLeft() {
 				currentFile.position = undefined;
 				setFiles(prev => [...prev]);
 				setTimeout(() => {
-					editor.setPosition(position);
-					editor.revealPositionInCenter(position);
+					if (currentFile.viewState) editor.restoreViewState(currentFile.viewState);
+					else {
+						editor.setPosition(position);
+						editor.revealPositionInCenter(position);
+					}
 				}, 100);
 			}
 			const model = editor.getModel();
@@ -1790,6 +1781,10 @@ export default function PersistentDrawerLeft() {
 
 	const onEditorDidMount = useCallback((file: EditingFile) => async (editor: Monaco.editor.IStandaloneCodeEditor) => {
 		file.editor = editor;
+		const persistPosition = scheduleEditingInfo;
+		const cursorListener = editor.onDidChangeCursorPosition(persistPosition);
+		const scrollListener = editor.onDidScrollChange(persistPosition);
+		editor.onDidDispose(() => {cursorListener.dispose(); scrollListener.dispose();});
 		if (file.viewState) {
 			editor.restoreViewState(file.viewState);
 		}
@@ -2356,12 +2351,20 @@ export default function PersistentDrawerLeft() {
 		});
 	}, [addAlert, checkFileReadonly, onEditorDidMount, t]);
 
-	const openEditingInfoFiles = useCallback((editingInfo: Service.EditingInfo) => {
+	const openEditingInfoFiles = useCallback(async (editingInfo: Service.EditingInfo) => {
+		if (editingInfo.workspaceLayout) setWorkspaceLayout(editingInfo.workspaceLayout);
+		const project = editingInfo.agentProjectRoot;
+		const root = treeDataRef.current.at(0)?.key;
+		const validProject = project && root && isChildFolder(project, root) && (await Service.exist({file: project}).catch(() => ({success: false}))).success;
+		setAgentProjectRoot(validProject ? project : undefined);
+		setAgentFileOpen(editingInfo.agentFileOpen ?? false);
 		let targetIndex = editingInfo.index;
 		return Promise.all(editingInfo.files.map(async (file, i) => {
 			try {
 				const newFile = await openFile(file.key, file.title, file.folder);
 				newFile.position = file.position;
+				newFile.viewState = file.viewState;
+				if (typeof file.contentModified === "string") newFile.contentModified = file.contentModified;
 				newFile.mdEditing = file.mdEditing;
 				newFile.yarnTextEditing = file.yarnTextEditing;
 				newFile.bodyTextEditing = file.bodyTextEditing;
@@ -2390,6 +2393,10 @@ export default function PersistentDrawerLeft() {
 				}
 			});
 			setFiles(result);
+			const selectedKey = editingInfo.files[editingInfo.index]?.key;
+			const restoredIndex = result.findIndex(file => file.key === selectedKey);
+			if (restoredIndex >= 0) targetIndex = restoredIndex;
+			if (result.length === 0) setAgentFileOpen(false);
 			if (targetIndex >= result.length) {
 				targetIndex = result.length - 1;
 			}
@@ -5224,29 +5231,39 @@ export default function PersistentDrawerLeft() {
 		addAlert(message, 'error');
 	}, [addAlert]);
 
-	saveEditingInfo = () => {
+	saveEditingInfo = (remote = true) => {
+		if (!editingRestored.current || !writablePath) return;
+		if (editingInfoTimer !== undefined) {clearTimeout(editingInfoTimer); editingInfoTimer = undefined;}
 		const editingInfo: Service.EditingInfo = {
+			workspaceRoot: writablePath,
+			workspaceLayout,
+			agentProjectRoot,
+			agentFileOpen,
 			index: tabIndex ?? 0,
 			files: files.map(f => {
 				const { key, title, mdEditing, yarnTextEditing, bodyTextEditing, particleTextEditing, editor, readOnly, agentSessionId, workspaceView, repositoryRoot } = f;
-				let { position } = f;
+				const position = editor?.getPosition() ?? f.position;
+				const viewState = editor?.saveViewState() ?? f.viewState;
 				const { folder = false } = f;
-				if (position === undefined && editor !== undefined) {
-					position = editor.getPosition() ?? undefined;
-				}
-				return { key, title, mdEditing, yarnTextEditing, bodyTextEditing, particleTextEditing, position, readOnly, folder, agentSessionId, workspaceView, repositoryRoot };
+				// Clean buffers reload from disk. Read only dirty models during a final flush.
+				const contentModified = f.contentModified !== null ? editor?.getModel()?.getValue() ?? f.contentModified : undefined;
+				return { key, title, mdEditing, yarnTextEditing, bodyTextEditing, particleTextEditing, position, viewState, contentModified, readOnly, folder, agentSessionId, workspaceView, repositoryRoot };
 			})
 		};
+		try { window.localStorage.setItem(editingStorageKey(writablePath), JSON.stringify(editingInfo)); } catch { /* Existing unload warning still protects dirty files when storage is full. */ }
+		if (!remote) return;
 		if (areEditingInfosEqual(editingInfo, lastEditingInfo)) {
 			return;
 		}
 		lastEditingInfo = editingInfo;
 		Service.editingInfo({
-			editingInfo: editingInfo.files.length > 0 ? JSON.stringify(editingInfo) : ""
+			editingInfo: JSON.stringify(editingInfo)
 		}).catch(reason => {
 			console.error(`failed to save editing info, due to: ${reason}`);
 		});
 	};
+
+	useEffect(scheduleEditingInfo, [files, tabIndex, workspaceLayout, agentProjectRoot, agentFileOpen]);
 
 	const onCloseLog = useCallback(() => {
 		if (openLog?.stopOnClose) onStopRunning();

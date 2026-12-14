@@ -12,8 +12,16 @@ export interface WorkspaceProject {
 export function useWorkspaceSessions(filePath?: string, isDir = false, projectRoot?: string) {
 	filePath = projectRoot ?? filePath;
 	isDir = projectRoot !== undefined || isDir;
-	const [projects, setProjects] = useState<Record<string, WorkspaceProject>>({});
+	const [projects, setProjects] = useState<Record<string, WorkspaceProject>>(() => {
+		try {
+			const saved = JSON.parse(window.localStorage.getItem("dora.workspace.projects") ?? "{}");
+			return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+		} catch { return {}; }
+	});
 	const [resolved, setResolved] = useState<{filePath: string; root: string}>();
+	useEffect(() => {
+		try { window.localStorage.setItem("dora.workspace.projects", JSON.stringify(projects)); } catch { /* Optional browser storage. */ }
+	}, [projects]);
 	const selectSession = useCallback((root: string, sessionId: number, title: string) => {
 		setProjects(previous => ({...previous, [root]: {root, title, sessionId}}));
 	}, []);
