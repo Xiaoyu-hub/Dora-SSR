@@ -347,7 +347,13 @@ LRESULT CALLBACK ideWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM 
    if (ideToggleKey(static_cast<UINT>(wParam), message == WM_KEYDOWN || message == WM_SYSKEYDOWN, (lParam & (1L << 30)) != 0)) return 0;
    break;
   case WM_ACTIVATEAPP: if (!wParam) ideToggleHeld = false; break;
-  case WM_TIMER: if (wParam == ideMenuTimer) { ideCollapseMenu(); return 0; } break;
+  case WM_TIMER: if (wParam == ideMenuTimer) {
+   // Allow time to read the destinations while hovering over the switch.
+   POINT pointer; RECT handleBounds, menuBounds;
+   GetCursorPos(&pointer); GetWindowRect(ideHandle, &handleBounds); GetWindowRect(ideMenu, &menuBounds);
+   if (!PtInRect(&handleBounds, pointer) && !PtInRect(&menuBounds, pointer)) ideCollapseMenu();
+   return 0;
+  } break;
   case WM_COMMAND:
    if (LOWORD(wParam) == 101) { Dora::Singleton<Dora::Application>::shared().setIDEWebView("toggle"); return 0; }
    if (LOWORD(wParam) == 103) { Dora::Singleton<Dora::Application>::shared().setIDEWebView("reload"); return 0; }
