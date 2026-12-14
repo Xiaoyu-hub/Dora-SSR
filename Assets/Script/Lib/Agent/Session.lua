@@ -557,2528 +557,2541 @@ function rowToStep(row) -- 827
 		updatedAt = row[15] -- 843
 	} -- 843
 end -- 843
-function getQuestionnairePath(projectRoot) -- 847
-	return Path(projectRoot, QUESTIONNAIRE_DIR, PENDING_QUESTIONNAIRE_FILE) -- 848
-end -- 848
-function decodeQuestionnaireFile(text) -- 851
-	local value = decodeJsonObject(text) -- 852
-	if not value then -- 852
-		return nil -- 853
-	end -- 853
-	local schema = value.schema -- 854
-	local id = type(value.id) == "number" and value.id or 0 -- 855
-	local sessionId = type(value.sessionId) == "number" and value.sessionId or 0 -- 856
-	local taskId = type(value.taskId) == "number" and value.taskId or 0 -- 857
-	local step = type(value.step) == "number" and value.step or 0 -- 858
-	local createdAt = type(value.createdAt) == "number" and value.createdAt or 0 -- 859
-	if id <= 0 or sessionId <= 0 or taskId <= 0 or step <= 0 or createdAt <= 0 or not schema or not __TS__ArrayIsArray(schema.questions) then -- 859
-		return nil -- 861
-	end -- 861
-	return { -- 863
-		id = id, -- 863
-		sessionId = sessionId, -- 863
-		taskId = taskId, -- 863
-		step = step, -- 863
-		status = "PENDING", -- 863
-		schema = schema, -- 863
-		createdAt = createdAt -- 863
-	} -- 863
-end -- 863
-function getPendingQuestionnaire(sessionId) -- 866
-	local session = getSessionItem(sessionId) -- 867
-	if not session or session.kind ~= "main" then -- 867
-		return nil -- 868
-	end -- 868
-	local path = getQuestionnairePath(session.projectRoot) -- 869
-	if not Content:exist(path) then -- 869
-		return nil -- 870
-	end -- 870
-	local questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content:load(path))) -- 871
-	return (questionnaire and questionnaire.sessionId) == sessionId and questionnaire or nil -- 872
-end -- 872
-function restorePendingQuestionnaireState(session) -- 875
-	local questionnaire = getPendingQuestionnaire(session.id) -- 876
-	if not questionnaire then -- 876
-		return {session = session} -- 877
-	end -- 877
-	if session.workMode ~= "plan" or session.status ~= "WAITING_USER" or session.currentTaskId ~= questionnaire.taskId or session.currentTaskStatus ~= "WAITING_USER" then -- 877
-		local t = now() -- 884
-		DB:exec(("UPDATE " .. TABLE_SESSION) .. "\n\t\t\tSET work_mode = 'plan', status = 'WAITING_USER', current_task_id = ?, current_task_status = 'WAITING_USER', updated_at = ?\n\t\t\tWHERE id = ?", {questionnaire.taskId, t, session.id}) -- 885
-		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 891
-		local restored = getSessionItem(session.id) -- 892
-		if restored then -- 892
-			session = restored -- 893
-		end -- 893
-	end -- 893
-	return {session = session, questionnaire = questionnaire} -- 895
-end -- 895
-function savePendingQuestionnaire(projectRoot, questionnaire) -- 898
-	local dir = Path(projectRoot, QUESTIONNAIRE_DIR) -- 899
-	if not Content:exist(dir) and not Content:mkdir(dir) then -- 899
-		return false -- 900
-	end -- 900
-	local path = getQuestionnairePath(projectRoot) -- 901
-	local tempPath = path .. ".tmp" -- 902
-	local backupPath = path .. ".bak" -- 903
-	Content:remove(tempPath) -- 904
-	Content:remove(backupPath) -- 905
-	if not Content:save( -- 905
-		tempPath, -- 906
-		encodeJson(questionnaire) -- 906
-	) then -- 906
-		return false -- 906
-	end -- 906
-	local hadOriginal = Content:exist(path) -- 907
-	if hadOriginal and not Content:move(path, backupPath) then -- 907
-		Content:remove(tempPath) -- 909
-		return false -- 910
-	end -- 910
-	if Content:move(tempPath, path) then -- 910
-		Content:remove(backupPath) -- 913
-		Tools.sendWebIDEFileUpdate( -- 914
-			path, -- 914
-			true, -- 914
-			encodeJson(questionnaire) -- 914
-		) -- 914
-		return true -- 915
-	end -- 915
-	Content:remove(tempPath) -- 917
-	if hadOriginal and Content:exist(backupPath) then -- 917
-		Content:move(backupPath, path) -- 919
-	end -- 919
-	return false -- 921
-end -- 921
-function removePendingQuestionnaire(session) -- 924
-	local path = getQuestionnairePath(session.projectRoot) -- 925
-	if not Content:exist(path) then -- 925
-		return true -- 926
-	end -- 926
-	local questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content:load(path))) -- 927
-	if questionnaire and questionnaire.sessionId ~= session.id then -- 927
-		return false -- 928
-	end -- 928
-	if not Content:remove(path) then -- 928
+function getQuestionnairePath(session) -- 847
+	local dir = session.memoryScope == "main" and QUESTIONNAIRE_DIR or (".agent/" .. session.memoryScope) .. "/questionnaire" -- 848
+	return Path(session.projectRoot, dir, PENDING_QUESTIONNAIRE_FILE) -- 849
+end -- 849
+function decodeQuestionnaireFile(text) -- 852
+	local value = decodeJsonObject(text) -- 853
+	if not value then -- 853
+		return nil -- 854
+	end -- 854
+	local schema = value.schema -- 855
+	local id = type(value.id) == "number" and value.id or 0 -- 856
+	local sessionId = type(value.sessionId) == "number" and value.sessionId or 0 -- 857
+	local taskId = type(value.taskId) == "number" and value.taskId or 0 -- 858
+	local step = type(value.step) == "number" and value.step or 0 -- 859
+	local createdAt = type(value.createdAt) == "number" and value.createdAt or 0 -- 860
+	if id <= 0 or sessionId <= 0 or taskId <= 0 or step <= 0 or createdAt <= 0 or not schema or not __TS__ArrayIsArray(schema.questions) then -- 860
+		return nil -- 862
+	end -- 862
+	return { -- 864
+		id = id, -- 864
+		sessionId = sessionId, -- 864
+		taskId = taskId, -- 864
+		step = step, -- 864
+		status = "PENDING", -- 864
+		schema = schema, -- 864
+		createdAt = createdAt -- 864
+	} -- 864
+end -- 864
+function getPendingQuestionnaire(sessionId) -- 867
+	local session = getSessionItem(sessionId) -- 868
+	if not session or session.kind ~= "main" then -- 868
+		return nil -- 869
+	end -- 869
+	local path = getQuestionnairePath(session) -- 870
+	if not Content:exist(path) then -- 870
+		return nil -- 871
+	end -- 871
+	local questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content:load(path))) -- 872
+	return (questionnaire and questionnaire.sessionId) == sessionId and questionnaire or nil -- 873
+end -- 873
+function restorePendingQuestionnaireState(session) -- 876
+	local questionnaire = getPendingQuestionnaire(session.id) -- 877
+	if not questionnaire then -- 877
+		return {session = session} -- 878
+	end -- 878
+	if session.workMode ~= "plan" or session.status ~= "WAITING_USER" or session.currentTaskId ~= questionnaire.taskId or session.currentTaskStatus ~= "WAITING_USER" then -- 878
+		local t = now() -- 885
+		DB:exec(("UPDATE " .. TABLE_SESSION) .. "\n\t\t\tSET work_mode = 'plan', status = 'WAITING_USER', current_task_id = ?, current_task_status = 'WAITING_USER', updated_at = ?\n\t\t\tWHERE id = ?", {questionnaire.taskId, t, session.id}) -- 886
+		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 892
+		local restored = getSessionItem(session.id) -- 893
+		if restored then -- 893
+			session = restored -- 894
+		end -- 894
+	end -- 894
+	return {session = session, questionnaire = questionnaire} -- 896
+end -- 896
+function savePendingQuestionnaire(session, questionnaire) -- 899
+	local dir = Path:getPath(getQuestionnairePath(session)) -- 900
+	if not Content:exist(dir) and not Content:mkdir(dir) then -- 900
+		return false -- 901
+	end -- 901
+	local path = getQuestionnairePath(session) -- 902
+	local tempPath = path .. ".tmp" -- 903
+	local backupPath = path .. ".bak" -- 904
+	Content:remove(tempPath) -- 905
+	Content:remove(backupPath) -- 906
+	if not Content:save( -- 906
+		tempPath, -- 907
+		encodeJson(questionnaire) -- 907
+	) then -- 907
+		return false -- 907
+	end -- 907
+	local hadOriginal = Content:exist(path) -- 908
+	if hadOriginal and not Content:move(path, backupPath) then -- 908
+		Content:remove(tempPath) -- 910
+		return false -- 911
+	end -- 911
+	if Content:move(tempPath, path) then -- 911
+		Content:remove(backupPath) -- 914
+		Tools.sendWebIDEFileUpdate( -- 915
+			path, -- 915
+			true, -- 915
+			encodeJson(questionnaire) -- 915
+		) -- 915
+		return true -- 916
+	end -- 916
+	Content:remove(tempPath) -- 918
+	if hadOriginal and Content:exist(backupPath) then -- 918
+		Content:move(backupPath, path) -- 920
+	end -- 920
+	return false -- 922
+end -- 922
+function removePendingQuestionnaire(session) -- 925
+	local path = getQuestionnairePath(session) -- 926
+	if not Content:exist(path) then -- 926
+		return true -- 927
+	end -- 927
+	local questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content:load(path))) -- 928
+	if questionnaire and questionnaire.sessionId ~= session.id then -- 928
 		return false -- 929
 	end -- 929
-	Tools.sendWebIDEFileUpdate(path, false, "") -- 930
-	return true -- 931
-end -- 931
-function publishQuestionnaire(request) -- 934
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 934
-		local session = getSessionItem(request.sessionId) -- 940
-		if not session or session.kind ~= "main" then -- 940
-			return ____awaiter_resolve(nil, {success = false, message = "main session not found"}) -- 940
-		end -- 940
-		local pendingPath = getQuestionnairePath(session.projectRoot) -- 942
-		if Content:exist(pendingPath) then -- 942
-			return ____awaiter_resolve(nil, {success = false, message = "project already has a pending questionnaire"}) -- 942
-		end -- 942
-		local questionnaire = { -- 944
-			id = request.taskId, -- 945
-			sessionId = request.sessionId, -- 946
-			taskId = request.taskId, -- 947
-			step = request.step, -- 948
-			status = "PENDING", -- 949
-			schema = request.schema, -- 950
-			createdAt = now() -- 951
-		} -- 951
-		if not savePendingQuestionnaire(session.projectRoot, questionnaire) then -- 951
-			return ____awaiter_resolve(nil, {success = false, message = "failed to publish questionnaire file"}) -- 951
-		end -- 951
-		return ____awaiter_resolve(nil, {success = true, questionnaireId = questionnaire.id}) -- 951
-	end) -- 951
-end -- 951
-function getMessageItem(messageId) -- 959
-	local row = queryOne(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n\t\tFROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE id = ?", {messageId}) -- 960
-	return row and rowToMessage(row) or nil -- 966
-end -- 966
-function getStepItem(sessionId, taskId, step) -- 969
-	local row = queryOne(("SELECT id, session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at\n\t\tFROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND step = ?", {sessionId, taskId, step}) -- 970
-	return row and rowToStep(row) or nil -- 976
-end -- 976
-function deleteMessageSteps(sessionId, taskId) -- 979
-	local rows = queryRows(("SELECT id FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND tool = ?", {sessionId, taskId, "message"}) or ({}) -- 980
-	local ids = {} -- 985
-	do -- 985
-		local i = 0 -- 986
-		while i < #rows do -- 986
-			local row = rows[i + 1] -- 987
-			if type(row[1]) == "number" then -- 987
-				ids[#ids + 1] = row[1] -- 989
-			end -- 989
-			i = i + 1 -- 986
-		end -- 986
-	end -- 986
-	if #ids > 0 then -- 986
-		DB:exec(("DELETE FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND task_id = ? AND tool = ?", {sessionId, taskId, "message"}) -- 993
-	end -- 993
-	return ids -- 999
-end -- 999
-function normalizeDisabledAgentTools(value) -- 1002
-	if not __TS__ArrayIsArray(value) then -- 1002
-		return {} -- 1003
-	end -- 1003
-	local tools = {} -- 1004
-	do -- 1004
-		local i = 0 -- 1005
-		while i < #value do -- 1005
-			do -- 1005
-				local name = value[i + 1] -- 1006
-				if name == "edit_file" and __TS__ArrayIndexOf(tools, "write_file") < 0 then -- 1006
-					tools[#tools + 1] = "write_file" -- 1007
-				end -- 1007
-				if name == "delete_file" then -- 1007
-					name = "edit_file" -- 1008
+	if not Content:remove(path) then -- 929
+		return false -- 930
+	end -- 930
+	Tools.sendWebIDEFileUpdate(path, false, "") -- 931
+	return true -- 932
+end -- 932
+function publishQuestionnaire(request) -- 935
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 935
+		local session = getSessionItem(request.sessionId) -- 941
+		if not session or session.kind ~= "main" then -- 941
+			return ____awaiter_resolve(nil, {success = false, message = "main session not found"}) -- 941
+		end -- 941
+		local pendingPath = getQuestionnairePath(session) -- 943
+		if Content:exist(pendingPath) then -- 943
+			return ____awaiter_resolve(nil, {success = false, message = "session already has a pending questionnaire"}) -- 943
+		end -- 943
+		local questionnaire = { -- 945
+			id = request.taskId, -- 946
+			sessionId = request.sessionId, -- 947
+			taskId = request.taskId, -- 948
+			step = request.step, -- 949
+			status = "PENDING", -- 950
+			schema = request.schema, -- 951
+			createdAt = now() -- 952
+		} -- 952
+		if not savePendingQuestionnaire(session, questionnaire) then -- 952
+			return ____awaiter_resolve(nil, {success = false, message = "failed to publish questionnaire file"}) -- 952
+		end -- 952
+		return ____awaiter_resolve(nil, {success = true, questionnaireId = questionnaire.id}) -- 952
+	end) -- 952
+end -- 952
+function getMessageItem(messageId) -- 960
+	local row = queryOne(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n\t\tFROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE id = ?", {messageId}) -- 961
+	return row and rowToMessage(row) or nil -- 967
+end -- 967
+function getStepItem(sessionId, taskId, step) -- 970
+	local row = queryOne(("SELECT id, session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at\n\t\tFROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND step = ?", {sessionId, taskId, step}) -- 971
+	return row and rowToStep(row) or nil -- 977
+end -- 977
+function deleteMessageSteps(sessionId, taskId) -- 980
+	local rows = queryRows(("SELECT id FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND tool = ?", {sessionId, taskId, "message"}) or ({}) -- 981
+	local ids = {} -- 986
+	do -- 986
+		local i = 0 -- 987
+		while i < #rows do -- 987
+			local row = rows[i + 1] -- 988
+			if type(row[1]) == "number" then -- 988
+				ids[#ids + 1] = row[1] -- 990
+			end -- 990
+			i = i + 1 -- 987
+		end -- 987
+	end -- 987
+	if #ids > 0 then -- 987
+		DB:exec(("DELETE FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND task_id = ? AND tool = ?", {sessionId, taskId, "message"}) -- 994
+	end -- 994
+	return ids -- 1000
+end -- 1000
+function normalizeDisabledAgentTools(value) -- 1003
+	if not __TS__ArrayIsArray(value) then -- 1003
+		return {} -- 1004
+	end -- 1004
+	local tools = {} -- 1005
+	do -- 1005
+		local i = 0 -- 1006
+		while i < #value do -- 1006
+			do -- 1006
+				local name = value[i + 1] -- 1007
+				if name == "edit_file" and __TS__ArrayIndexOf(tools, "write_file") < 0 then -- 1007
+					tools[#tools + 1] = "write_file" -- 1008
 				end -- 1008
-				if name == "glob_files" then -- 1008
-					name = "grep_files" -- 1009
+				if name == "delete_file" then -- 1008
+					name = "edit_file" -- 1009
 				end -- 1009
-				if name == "spawn_sub_agent" or name == "list_sub_agents" then -- 1009
-					name = "spawn_agent" -- 1010
+				if name == "glob_files" then -- 1009
+					name = "grep_files" -- 1010
 				end -- 1010
-				if type(name) ~= "string" or not AgentToolRegistry.isKnownToolName(name) then -- 1010
-					goto __continue184 -- 1011
+				if name == "spawn_sub_agent" or name == "list_sub_agents" then -- 1010
+					name = "spawn_agent" -- 1011
 				end -- 1011
-				if __TS__ArrayIndexOf(tools, name) < 0 then -- 1011
-					tools[#tools + 1] = name -- 1012
+				if type(name) ~= "string" or not AgentToolRegistry.isKnownToolName(name) then -- 1011
+					goto __continue184 -- 1012
 				end -- 1012
-			end -- 1012
-			::__continue184:: -- 1012
-			i = i + 1 -- 1005
-		end -- 1005
-	end -- 1005
-	return tools -- 1014
-end -- 1014
-function normalizeWorkMode(value, fallback) -- 1017
-	if fallback == nil then -- 1017
-		fallback = "code" -- 1017
-	end -- 1017
-	return value == "plan" and "plan" or (value == "code" and "code" or fallback) -- 1018
-end -- 1018
-function getSessionRow(sessionId) -- 1021
-	return queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE id = ?", {sessionId}) -- 1022
-end -- 1022
-function getPendingSessionInputs(sessionId) -- 1030
-	return __TS__ArrayMap( -- 1033
-		__TS__ArrayFilter( -- 1033
-			InputInbox.listInputs(sessionId), -- 1033
-			function(____, item) return item.status ~= "delivering" end -- 1033
-		), -- 1033
-		function(____, item) return { -- 1034
-			id = item.id, -- 1034
-			content = item.content, -- 1034
-			delivery = item.delivery, -- 1034
-			held = item.held, -- 1034
-			status = item.status -- 1034
-		} end -- 1034
-	) -- 1034
-end -- 1034
-function getSessionItem(sessionId) -- 1037
-	local row = getSessionRow(sessionId) -- 1038
-	if not row then -- 1038
-		return nil -- 1039
-	end -- 1039
-	local session = rowToSession(row) -- 1040
-	session.pendingInputs = getPendingSessionInputs(session.id) -- 1041
-	return session -- 1042
-end -- 1042
-function getLatestMainSessionByProjectRoot(projectRoot) -- 1051
-	if not isValidProjectRoot(projectRoot) then -- 1051
-		return nil -- 1052
-	end -- 1052
-	local row = queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE project_root = ? AND kind = 'main'\n\t\tORDER BY updated_at DESC, id DESC\n\t\tLIMIT 1", {projectRoot}) -- 1053
-	if not row then -- 1053
-		return nil -- 1061
-	end -- 1061
-	local session = rowToSession(row) -- 1062
-	session.pendingInputs = getPendingSessionInputs(session.id) -- 1063
-	return session -- 1064
-end -- 1064
-function countRunningSubSessions(rootSessionId) -- 1067
-	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE root_session_id = ? AND kind = 'sub'\n\t\tORDER BY id ASC", {rootSessionId}) or ({}) -- 1068
-	local count = 0 -- 1075
-	do -- 1075
-		local i = 0 -- 1076
-		while i < #rows do -- 1076
-			local session = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 1077
-			if session.currentTaskStatus == "RUNNING" then -- 1077
-				count = count + 1 -- 1079
-			end -- 1079
-			i = i + 1 -- 1076
-		end -- 1076
-	end -- 1076
-	return count -- 1082
-end -- 1082
-function deleteSessionRecords(sessionId, preserveArtifacts) -- 1085
-	if preserveArtifacts == nil then -- 1085
-		preserveArtifacts = false -- 1085
-	end -- 1085
-	for ____, input in ipairs(InputInbox.listInputs(sessionId, true)) do -- 1086
-		__TS__Delete(followup.configs, input.id) -- 1086
+				if __TS__ArrayIndexOf(tools, name) < 0 then -- 1012
+					tools[#tools + 1] = name -- 1013
+				end -- 1013
+			end -- 1013
+			::__continue184:: -- 1013
+			i = i + 1 -- 1006
+		end -- 1006
+	end -- 1006
+	return tools -- 1015
+end -- 1015
+function normalizeWorkMode(value, fallback) -- 1018
+	if fallback == nil then -- 1018
+		fallback = "code" -- 1018
+	end -- 1018
+	return value == "plan" and "plan" or (value == "code" and "code" or fallback) -- 1019
+end -- 1019
+function getSessionRow(sessionId) -- 1022
+	return queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE id = ?", {sessionId}) -- 1023
+end -- 1023
+function getPendingSessionInputs(sessionId) -- 1031
+	return __TS__ArrayMap( -- 1034
+		__TS__ArrayFilter( -- 1034
+			InputInbox.listInputs(sessionId), -- 1034
+			function(____, item) return item.status ~= "delivering" end -- 1034
+		), -- 1034
+		function(____, item) return { -- 1035
+			id = item.id, -- 1035
+			content = item.content, -- 1035
+			delivery = item.delivery, -- 1035
+			held = item.held, -- 1035
+			status = item.status -- 1035
+		} end -- 1035
+	) -- 1035
+end -- 1035
+function getSessionItem(sessionId) -- 1038
+	local row = getSessionRow(sessionId) -- 1039
+	if not row then -- 1039
+		return nil -- 1040
+	end -- 1040
+	local session = rowToSession(row) -- 1041
+	session.pendingInputs = getPendingSessionInputs(session.id) -- 1042
+	return session -- 1043
+end -- 1043
+function getLatestMainSessionByProjectRoot(projectRoot) -- 1052
+	if not isValidProjectRoot(projectRoot) then -- 1052
+		return nil -- 1053
+	end -- 1053
+	local row = queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE project_root = ? AND kind = 'main'\n\t\tORDER BY updated_at DESC, id DESC\n\t\tLIMIT 1", {projectRoot}) -- 1054
+	if not row then -- 1054
+		return nil -- 1062
+	end -- 1062
+	local session = rowToSession(row) -- 1063
+	session.pendingInputs = getPendingSessionInputs(session.id) -- 1064
+	return session -- 1065
+end -- 1065
+function countRunningSubSessions(rootSessionId) -- 1068
+	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE root_session_id = ? AND kind = 'sub'\n\t\tORDER BY id ASC", {rootSessionId}) or ({}) -- 1069
+	local count = 0 -- 1076
+	do -- 1076
+		local i = 0 -- 1077
+		while i < #rows do -- 1077
+			local session = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 1078
+			if session.currentTaskStatus == "RUNNING" then -- 1078
+				count = count + 1 -- 1080
+			end -- 1080
+			i = i + 1 -- 1077
+		end -- 1077
+	end -- 1077
+	return count -- 1083
+end -- 1083
+function deleteSessionRecords(sessionId, preserveArtifacts) -- 1086
+	if preserveArtifacts == nil then -- 1086
+		preserveArtifacts = false -- 1086
 	end -- 1086
-	DB:exec("DELETE FROM agent.AgentSessionInput WHERE session_id=?", {sessionId}) -- 1087
-	__TS__Delete(followup.bindings, sessionId) -- 1088
-	__TS__Delete(followup.recovered, sessionId) -- 1089
-	streamUpdates:clear(sessionId) -- 1090
-	local session = getSessionItem(sessionId) -- 1091
-	local taskRows = queryRows(((((("SELECT current_task_id FROM " .. TABLE_SESSION) .. " WHERE id = ? AND current_task_id > 0\n\t\tUNION\n\t\tSELECT task_id FROM ") .. TABLE_STEP) .. " WHERE session_id = ? AND task_id > 0\n\t\tUNION\n\t\tSELECT task_id FROM ") .. TABLE_MESSAGE) .. " WHERE session_id = ? AND task_id > 0", {sessionId, sessionId, sessionId}) or ({}) -- 1092
-	local taskIds = {} -- 1100
-	do -- 1100
-		local i = 0 -- 1101
-		while i < #taskRows do -- 1101
-			local taskId = type(taskRows[i + 1][1]) == "number" and taskRows[i + 1][1] or 0 -- 1102
-			if taskId > 0 and __TS__ArrayIndexOf(taskIds, taskId) < 0 then -- 1102
-				taskIds[#taskIds + 1] = taskId -- 1104
-				local stopToken = activeStopTokens[taskId] -- 1105
-				if stopToken ~= nil then -- 1105
-					stopToken.stopped = true -- 1107
-					stopToken.reason = "session deleted" -- 1108
-				end -- 1108
-			end -- 1108
-			i = i + 1 -- 1101
-		end -- 1101
-	end -- 1101
-	local children = queryRows(("SELECT id FROM " .. TABLE_SESSION) .. " WHERE parent_session_id = ?", {sessionId}) or ({}) -- 1112
-	do -- 1112
-		local i = 0 -- 1113
-		while i < #children do -- 1113
-			local row = children[i + 1] -- 1114
-			if type(row[1]) == "number" and row[1] > 0 then -- 1114
-				deleteSessionRecords(row[1], preserveArtifacts) -- 1116
-			end -- 1116
-			i = i + 1 -- 1113
-		end -- 1113
-	end -- 1113
-	DB:exec(("DELETE FROM " .. TABLE_SESSION) .. " WHERE parent_session_id = ?", {sessionId}) -- 1119
-	DB:exec(("DELETE FROM " .. TABLE_STEP) .. " WHERE session_id = ?", {sessionId}) -- 1120
-	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ?", {sessionId}) -- 1121
-	DB:exec(("DELETE FROM " .. TABLE_SESSION) .. " WHERE id = ?", {sessionId}) -- 1122
-	if session and session.kind == "main" then -- 1122
-		removePendingQuestionnaire(session) -- 1124
-	end -- 1124
-	if not preserveArtifacts and session and session.kind == "sub" and session.memoryScope ~= "" then -- 1124
-		if Content:remove(Path(session.projectRoot, ".agent", session.memoryScope)) then -- 1124
-			Tools.sendWebIDERefreshTree() -- 1128
-		end -- 1128
-	end -- 1128
-	do -- 1128
-		local i = 0 -- 1131
-		while i < #taskIds do -- 1131
-			cleanupTaskHeavyData(taskIds[i + 1]) -- 1132
-			i = i + 1 -- 1131
-		end -- 1131
-	end -- 1131
-end -- 1131
-function getSessionRootId(session) -- 1136
-	return session.rootSessionId > 0 and session.rootSessionId or session.id -- 1137
-end -- 1137
-function getRootSessionItem(sessionId) -- 1140
-	local session = getSessionItem(sessionId) -- 1141
-	if not session then -- 1141
-		return nil -- 1142
-	end -- 1142
-	return getSessionItem(getSessionRootId(session)) or session -- 1143
-end -- 1143
-function listRelatedSessions(sessionId) -- 1146
-	local root = getRootSessionItem(sessionId) -- 1147
-	if not root then -- 1147
-		return {} -- 1148
-	end -- 1148
-	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE id = ? OR root_session_id = ?\n\t\tORDER BY\n\t\t\tCASE kind WHEN 'main' THEN 0 ELSE 1 END ASC,\n\t\t\tid ASC", {root.id, root.id}) or ({}) -- 1149
-	return __TS__ArrayMap( -- 1158
-		rows, -- 1158
-		function(____, row) return normalizeSessionRuntimeState(rowToSession(row)) end -- 1158
-	) -- 1158
-end -- 1158
-function getSessionSpawnInfo(session) -- 1161
-	local info = readSpawnInfo(session.projectRoot, session.memoryScope) -- 1162
-	if not info then -- 1162
-		return nil -- 1163
-	end -- 1163
-	local ____temp_47 = type(info.sessionId) == "number" and info.sessionId or nil -- 1165
-	local ____temp_48 = type(info.rootSessionId) == "number" and info.rootSessionId or nil -- 1166
-	local ____temp_49 = type(info.parentSessionId) == "number" and info.parentSessionId or nil -- 1167
-	local ____temp_50 = type(info.title) == "string" and sanitizeUTF8(info.title) or nil -- 1168
-	local ____temp_51 = type(info.prompt) == "string" and sanitizeUTF8(info.prompt) or "" -- 1169
-	local ____temp_52 = type(info.goal) == "string" and sanitizeUTF8(info.goal) or "" -- 1170
-	local ____temp_53 = type(info.expectedOutput) == "string" and sanitizeUTF8(info.expectedOutput) or nil -- 1171
-	local ____temp_54 = __TS__ArrayIsArray(info.filesHint) and __TS__ArrayMap( -- 1172
-		__TS__ArrayFilter( -- 1173
-			info.filesHint, -- 1173
-			function(____, item) return type(item) == "string" end -- 1173
-		), -- 1173
-		function(____, item) return sanitizeUTF8(item) end -- 1173
-	) or nil -- 1173
-	local ____temp_55 = sanitizeUTF8(toStr(info.status)) == "FAILED" and "FAILED" or (sanitizeUTF8(toStr(info.status)) == "STOPPED" and "STOPPED" or (sanitizeUTF8(toStr(info.status)) == "DONE" and "DONE" or (sanitizeUTF8(toStr(info.status)) == "RUNNING" and "RUNNING" or nil))) -- 1175
-	local ____temp_45 -- 1178
-	if info.success == true then -- 1178
-		____temp_45 = true -- 1178
-	else -- 1178
-		local ____temp_44 -- 1178
-		if info.success == false then -- 1178
-			____temp_44 = false -- 1178
-		else -- 1178
-			____temp_44 = nil -- 1178
-		end -- 1178
-		____temp_45 = ____temp_44 -- 1178
-	end -- 1178
-	local ____temp_46 -- 1179
-	if info.cleared == true then -- 1179
-		____temp_46 = true -- 1179
+	for ____, input in ipairs(InputInbox.listInputs(sessionId, true)) do -- 1087
+		__TS__Delete(followup.configs, input.id) -- 1087
+	end -- 1087
+	DB:exec("DELETE FROM agent.AgentSessionInput WHERE session_id=?", {sessionId}) -- 1088
+	__TS__Delete(followup.bindings, sessionId) -- 1089
+	__TS__Delete(followup.recovered, sessionId) -- 1090
+	streamUpdates:clear(sessionId) -- 1091
+	local session = getSessionItem(sessionId) -- 1092
+	local taskRows = queryRows(((((("SELECT current_task_id FROM " .. TABLE_SESSION) .. " WHERE id = ? AND current_task_id > 0\n\t\tUNION\n\t\tSELECT task_id FROM ") .. TABLE_STEP) .. " WHERE session_id = ? AND task_id > 0\n\t\tUNION\n\t\tSELECT task_id FROM ") .. TABLE_MESSAGE) .. " WHERE session_id = ? AND task_id > 0", {sessionId, sessionId, sessionId}) or ({}) -- 1093
+	local taskIds = {} -- 1101
+	do -- 1101
+		local i = 0 -- 1102
+		while i < #taskRows do -- 1102
+			local taskId = type(taskRows[i + 1][1]) == "number" and taskRows[i + 1][1] or 0 -- 1103
+			if taskId > 0 and __TS__ArrayIndexOf(taskIds, taskId) < 0 then -- 1103
+				taskIds[#taskIds + 1] = taskId -- 1105
+				local stopToken = activeStopTokens[taskId] -- 1106
+				if stopToken ~= nil then -- 1106
+					stopToken.stopped = true -- 1108
+					stopToken.reason = "session deleted" -- 1109
+				end -- 1109
+			end -- 1109
+			i = i + 1 -- 1102
+		end -- 1102
+	end -- 1102
+	local children = queryRows(("SELECT id FROM " .. TABLE_SESSION) .. " WHERE parent_session_id = ?", {sessionId}) or ({}) -- 1113
+	do -- 1113
+		local i = 0 -- 1114
+		while i < #children do -- 1114
+			local row = children[i + 1] -- 1115
+			if type(row[1]) == "number" and row[1] > 0 then -- 1115
+				deleteSessionRecords(row[1], preserveArtifacts) -- 1117
+			end -- 1117
+			i = i + 1 -- 1114
+		end -- 1114
+	end -- 1114
+	DB:exec(("DELETE FROM " .. TABLE_SESSION) .. " WHERE parent_session_id = ?", {sessionId}) -- 1120
+	DB:exec(("DELETE FROM " .. TABLE_STEP) .. " WHERE session_id = ?", {sessionId}) -- 1121
+	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ?", {sessionId}) -- 1122
+	DB:exec(("DELETE FROM " .. TABLE_SESSION) .. " WHERE id = ?", {sessionId}) -- 1123
+	if session and session.kind == "main" then -- 1123
+		removePendingQuestionnaire(session) -- 1125
+	end -- 1125
+	if not preserveArtifacts and session and session.kind == "sub" and session.memoryScope ~= "" then -- 1125
+		if Content:remove(Path(session.projectRoot, ".agent", session.memoryScope)) then -- 1125
+			Tools.sendWebIDERefreshTree() -- 1129
+		end -- 1129
+	end -- 1129
+	do -- 1129
+		local i = 0 -- 1132
+		while i < #taskIds do -- 1132
+			cleanupTaskHeavyData(taskIds[i + 1]) -- 1133
+			i = i + 1 -- 1132
+		end -- 1132
+	end -- 1132
+end -- 1132
+function getSessionRootId(session) -- 1137
+	return session.rootSessionId > 0 and session.rootSessionId or session.id -- 1138
+end -- 1138
+function getRootSessionItem(sessionId) -- 1141
+	local session = getSessionItem(sessionId) -- 1142
+	if not session then -- 1142
+		return nil -- 1143
+	end -- 1143
+	return getSessionItem(getSessionRootId(session)) or session -- 1144
+end -- 1144
+function listRelatedSessions(sessionId) -- 1147
+	local root = getRootSessionItem(sessionId) -- 1148
+	if not root then -- 1148
+		return {} -- 1149
+	end -- 1149
+	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE id = ? OR root_session_id = ?\n\t\tORDER BY\n\t\t\tCASE kind WHEN 'main' THEN 0 ELSE 1 END ASC,\n\t\t\tid ASC", {root.id, root.id}) or ({}) -- 1150
+	return __TS__ArrayMap( -- 1159
+		rows, -- 1159
+		function(____, row) return normalizeSessionRuntimeState(rowToSession(row)) end -- 1159
+	) -- 1159
+end -- 1159
+function getSessionSpawnInfo(session) -- 1162
+	local info = readSpawnInfo(session.projectRoot, session.memoryScope) -- 1163
+	if not info then -- 1163
+		return nil -- 1164
+	end -- 1164
+	local ____temp_47 = type(info.sessionId) == "number" and info.sessionId or nil -- 1166
+	local ____temp_48 = type(info.rootSessionId) == "number" and info.rootSessionId or nil -- 1167
+	local ____temp_49 = type(info.parentSessionId) == "number" and info.parentSessionId or nil -- 1168
+	local ____temp_50 = type(info.title) == "string" and sanitizeUTF8(info.title) or nil -- 1169
+	local ____temp_51 = type(info.prompt) == "string" and sanitizeUTF8(info.prompt) or "" -- 1170
+	local ____temp_52 = type(info.goal) == "string" and sanitizeUTF8(info.goal) or "" -- 1171
+	local ____temp_53 = type(info.expectedOutput) == "string" and sanitizeUTF8(info.expectedOutput) or nil -- 1172
+	local ____temp_54 = __TS__ArrayIsArray(info.filesHint) and __TS__ArrayMap( -- 1173
+		__TS__ArrayFilter( -- 1174
+			info.filesHint, -- 1174
+			function(____, item) return type(item) == "string" end -- 1174
+		), -- 1174
+		function(____, item) return sanitizeUTF8(item) end -- 1174
+	) or nil -- 1174
+	local ____temp_55 = sanitizeUTF8(toStr(info.status)) == "FAILED" and "FAILED" or (sanitizeUTF8(toStr(info.status)) == "STOPPED" and "STOPPED" or (sanitizeUTF8(toStr(info.status)) == "DONE" and "DONE" or (sanitizeUTF8(toStr(info.status)) == "RUNNING" and "RUNNING" or nil))) -- 1176
+	local ____temp_45 -- 1179
+	if info.success == true then -- 1179
+		____temp_45 = true -- 1179
 	else -- 1179
-		____temp_46 = nil -- 1179
+		local ____temp_44 -- 1179
+		if info.success == false then -- 1179
+			____temp_44 = false -- 1179
+		else -- 1179
+			____temp_44 = nil -- 1179
+		end -- 1179
+		____temp_45 = ____temp_44 -- 1179
 	end -- 1179
-	return { -- 1164
-		sessionId = ____temp_47, -- 1165
-		rootSessionId = ____temp_48, -- 1166
-		parentSessionId = ____temp_49, -- 1167
-		title = ____temp_50, -- 1168
-		prompt = ____temp_51, -- 1169
-		goal = ____temp_52, -- 1170
-		expectedOutput = ____temp_53, -- 1171
-		filesHint = ____temp_54, -- 1172
-		status = ____temp_55, -- 1175
-		success = ____temp_45, -- 1178
-		cleared = ____temp_46, -- 1179
-		resultFilePath = type(info.resultFilePath) == "string" and sanitizeUTF8(info.resultFilePath) or nil, -- 1180
-		artifactDir = type(info.artifactDir) == "string" and sanitizeUTF8(info.artifactDir) or nil, -- 1181
-		sourceTaskId = type(info.sourceTaskId) == "number" and info.sourceTaskId or nil, -- 1182
-		changeSet = decodeChangeSetSummary(info.changeSet), -- 1183
-		handoffEvidence = decodeHandoffEvidence(info.handoffEvidence), -- 1184
-		memoryEntry = decodeSubAgentMemoryEntry(info.memoryEntry), -- 1185
-		memoryEntryError = type(info.memoryEntryError) == "string" and sanitizeUTF8(info.memoryEntryError) or nil, -- 1186
-		completion = info.completion and not __TS__ArrayIsArray(info.completion) and type(info.completion) == "table" and normalizeAgentCompletionReport(info.completion) or nil, -- 1187
-		createdAt = type(info.createdAt) == "string" and sanitizeUTF8(info.createdAt) or nil, -- 1190
-		finishedAt = type(info.finishedAt) == "string" and sanitizeUTF8(info.finishedAt) or nil, -- 1191
-		createdAtTs = type(info.createdAtTs) == "number" and info.createdAtTs or nil, -- 1192
-		finishedAtTs = type(info.finishedAtTs) == "number" and info.finishedAtTs or nil -- 1193
-	} -- 1193
-end -- 1193
-function ensureDirRecursive(dir) -- 1210
-	if dir == "" then -- 1210
-		return false -- 1211
-	end -- 1211
-	if Content:exist(dir) then -- 1211
-		return Content:isdir(dir) -- 1212
+	local ____temp_46 -- 1180
+	if info.cleared == true then -- 1180
+		____temp_46 = true -- 1180
+	else -- 1180
+		____temp_46 = nil -- 1180
+	end -- 1180
+	return { -- 1165
+		sessionId = ____temp_47, -- 1166
+		rootSessionId = ____temp_48, -- 1167
+		parentSessionId = ____temp_49, -- 1168
+		title = ____temp_50, -- 1169
+		prompt = ____temp_51, -- 1170
+		goal = ____temp_52, -- 1171
+		expectedOutput = ____temp_53, -- 1172
+		filesHint = ____temp_54, -- 1173
+		status = ____temp_55, -- 1176
+		success = ____temp_45, -- 1179
+		cleared = ____temp_46, -- 1180
+		resultFilePath = type(info.resultFilePath) == "string" and sanitizeUTF8(info.resultFilePath) or nil, -- 1181
+		artifactDir = type(info.artifactDir) == "string" and sanitizeUTF8(info.artifactDir) or nil, -- 1182
+		sourceTaskId = type(info.sourceTaskId) == "number" and info.sourceTaskId or nil, -- 1183
+		changeSet = decodeChangeSetSummary(info.changeSet), -- 1184
+		handoffEvidence = decodeHandoffEvidence(info.handoffEvidence), -- 1185
+		memoryEntry = decodeSubAgentMemoryEntry(info.memoryEntry), -- 1186
+		memoryEntryError = type(info.memoryEntryError) == "string" and sanitizeUTF8(info.memoryEntryError) or nil, -- 1187
+		completion = info.completion and not __TS__ArrayIsArray(info.completion) and type(info.completion) == "table" and normalizeAgentCompletionReport(info.completion) or nil, -- 1188
+		createdAt = type(info.createdAt) == "string" and sanitizeUTF8(info.createdAt) or nil, -- 1191
+		finishedAt = type(info.finishedAt) == "string" and sanitizeUTF8(info.finishedAt) or nil, -- 1192
+		createdAtTs = type(info.createdAtTs) == "number" and info.createdAtTs or nil, -- 1193
+		finishedAtTs = type(info.finishedAtTs) == "number" and info.finishedAtTs or nil -- 1194
+	} -- 1194
+end -- 1194
+function ensureDirRecursive(dir) -- 1211
+	if dir == "" then -- 1211
+		return false -- 1212
 	end -- 1212
-	local parent = Path:getPath(dir) -- 1213
-	if parent ~= "" and parent ~= dir and not Content:exist(parent) then -- 1213
-		if not ensureDirRecursive(parent) then -- 1213
-			return false -- 1216
-		end -- 1216
-	end -- 1216
-	return Content:mkdir(dir) -- 1219
-end -- 1219
-function writeSpawnInfo(projectRoot, memoryScope, value) -- 1222
-	local dir = Path(projectRoot, ".agent", memoryScope) -- 1223
-	if not Content:exist(dir) then -- 1223
-		ensureDirRecursive(dir) -- 1225
-	end -- 1225
-	local path = Path(dir, SPAWN_INFO_FILE) -- 1227
-	local text = safeJsonEncode(value) -- 1228
-	if not text then -- 1228
-		return false -- 1229
-	end -- 1229
-	local content = text .. "\n" -- 1230
-	if not Content:save(path, content) then -- 1230
-		return false -- 1232
-	end -- 1232
-	Tools.sendWebIDEFileUpdate(path, true, content) -- 1234
-	return true -- 1235
-end -- 1235
-function readSpawnInfo(projectRoot, memoryScope) -- 1238
-	local path = Path(projectRoot, ".agent", memoryScope, SPAWN_INFO_FILE) -- 1239
-	if not Content:exist(path) then -- 1239
-		return nil -- 1240
-	end -- 1240
-	local text = Content:load(path) -- 1241
-	if type(text) ~= "string" or __TS__StringTrim(text) == "" then -- 1241
-		return nil -- 1242
-	end -- 1242
-	local value = safeJsonDecode(text) -- 1243
-	if value and not __TS__ArrayIsArray(value) and type(value) == "table" then -- 1243
-		return value -- 1245
-	end -- 1245
-	return nil -- 1247
-end -- 1247
-function getArtifactRelativeDir(memoryScope) -- 1250
-	return Path(".agent", memoryScope) -- 1251
-end -- 1251
-function getArtifactDir(projectRoot, memoryScope) -- 1254
-	return Path( -- 1255
-		projectRoot, -- 1255
-		getArtifactRelativeDir(memoryScope) -- 1255
-	) -- 1255
-end -- 1255
-function readSubAgentResultSummary(projectRoot, resultFilePath) -- 1258
-	if resultFilePath == "" then -- 1258
-		return "" -- 1259
-	end -- 1259
-	local path = Path(projectRoot, resultFilePath) -- 1260
-	if not Content:exist(path) then -- 1260
-		return "" -- 1261
-	end -- 1261
-	local text = sanitizeUTF8(Content:load(path)) -- 1262
-	if __TS__StringTrim(text) == "" then -- 1262
-		return "" -- 1263
-	end -- 1263
-	local marker = "\n## Summary\n" -- 1264
-	local start = string.find(text, marker, 1, true) -- 1265
-	if start ~= nil then -- 1265
-		return __TS__StringTrim(string.sub(text, start + #marker)) -- 1267
-	end -- 1267
-	return __TS__StringTrim(text) -- 1269
-end -- 1269
-function buildStructuredSubAgentMemoryEntry(record) -- 1272
-	local hasPassedValidation = false -- 1273
-	do -- 1273
-		local i = 0 -- 1274
-		while i < #record.completion.validation do -- 1274
-			local result = record.completion.validation[i + 1].result -- 1275
-			if result == "failed" then -- 1275
-				return nil -- 1280
-			end -- 1280
-			if result == "passed" then -- 1280
-				hasPassedValidation = true -- 1282
-			end -- 1282
-			i = i + 1 -- 1274
-		end -- 1274
-	end -- 1274
-	if not hasPassedValidation then -- 1274
-		return nil -- 1285
-	end -- 1285
-	local candidates = record.completion.learningCandidates -- 1286
-	local claims = {} -- 1287
-	local evidence = {} -- 1288
-	do -- 1288
-		local i = 0 -- 1289
-		while i < #candidates do -- 1289
-			do -- 1289
-				local candidate = candidates[i + 1] -- 1290
-				if candidate.confidence ~= "observed" or #candidate.evidence == 0 then -- 1290
-					goto __continue264 -- 1291
-				end -- 1291
-				claims[#claims + 1] = (("[" .. candidate.scope) .. "] ") .. candidate.claim -- 1292
-				do -- 1292
-					local j = 0 -- 1293
-					while j < #candidate.evidence and #evidence < SUB_AGENT_MEMORY_EVIDENCE_MAX_ITEMS do -- 1293
-						local item = candidate.evidence[j + 1] -- 1294
-						if __TS__ArrayIndexOf(evidence, item) < 0 then -- 1294
-							evidence[#evidence + 1] = item -- 1295
-						end -- 1295
-						j = j + 1 -- 1293
-					end -- 1293
-				end -- 1293
-			end -- 1293
-			::__continue264:: -- 1293
-			i = i + 1 -- 1289
-		end -- 1289
-	end -- 1289
-	local content = takeUtf8Head( -- 1298
-		table.concat(claims, "\n"), -- 1298
-		SUB_AGENT_MEMORY_ENTRY_MAX_CHARS -- 1298
-	) -- 1298
-	if content == "" then -- 1298
-		return nil -- 1299
-	end -- 1299
-	return { -- 1300
-		sourceSessionId = record.sessionId, -- 1301
-		sourceTaskId = record.sourceTaskId, -- 1302
-		content = content, -- 1303
-		evidence = evidence, -- 1304
-		createdAt = record.finishedAt -- 1305
-	} -- 1305
-end -- 1305
-function containsNormalizedText(text, query) -- 1309
-	local normalizedText = string.lower(sanitizeUTF8(text or "")) -- 1310
-	local normalizedQuery = string.lower(sanitizeUTF8(query or "")) -- 1311
-	if normalizedQuery == "" then -- 1311
-		return true -- 1312
-	end -- 1312
-	return ({string.find(normalizedText, normalizedQuery, 1, true)}) ~= nil -- 1313
-end -- 1313
-function getSubAgentDisplayKey(item) -- 1316
-	local goal = string.lower(__TS__StringTrim(sanitizeUTF8(item.goal or ""))) -- 1322
-	local title = string.lower(__TS__StringTrim(sanitizeUTF8(item.title or ""))) -- 1323
-	local label = goal ~= "" and goal or title -- 1324
-	return (((tostring(item.rootSessionId) .. ":") .. tostring(item.parentSessionId or 0)) .. ":") .. label -- 1325
-end -- 1325
-function writeSubAgentResultFile(session, record, resultText) -- 1328
-	local dir = getArtifactDir(session.projectRoot, session.memoryScope) -- 1329
-	if not Content:exist(dir) then -- 1329
-		ensureDirRecursive(dir) -- 1331
-	end -- 1331
-	local ____array_64 = __TS__SparseArrayNew( -- 1331
-		"# " .. (record.title ~= "" and record.title or "Sub Agent " .. tostring(record.sessionId)), -- 1334
-		"- Status: " .. record.status, -- 1335
-		"- Success: " .. (record.success and "true" or "false"), -- 1336
-		"- Outcome: " .. record.completion.outcome, -- 1337
-		"- Session ID: " .. tostring(record.sessionId), -- 1338
-		"- Source Task ID: " .. tostring(record.sourceTaskId), -- 1339
-		"- Goal: " .. record.goal, -- 1340
-		table.unpack(record.expectedOutput and record.expectedOutput ~= "" and ({"- Expected Output: " .. record.expectedOutput}) or ({})) -- 1341
-	) -- 1341
-	__TS__SparseArrayPush( -- 1341
-		____array_64, -- 1341
-		table.unpack(record.filesHint and #record.filesHint > 0 and ({"- Files Hint: " .. table.concat(record.filesHint, ", ")}) or ({})) -- 1342
+	if Content:exist(dir) then -- 1212
+		return Content:isdir(dir) -- 1213
+	end -- 1213
+	local parent = Path:getPath(dir) -- 1214
+	if parent ~= "" and parent ~= dir and not Content:exist(parent) then -- 1214
+		if not ensureDirRecursive(parent) then -- 1214
+			return false -- 1217
+		end -- 1217
+	end -- 1217
+	return Content:mkdir(dir) -- 1220
+end -- 1220
+function writeSpawnInfo(projectRoot, memoryScope, value) -- 1223
+	local dir = Path(projectRoot, ".agent", memoryScope) -- 1224
+	if not Content:exist(dir) then -- 1224
+		ensureDirRecursive(dir) -- 1226
+	end -- 1226
+	local path = Path(dir, SPAWN_INFO_FILE) -- 1228
+	local text = safeJsonEncode(value) -- 1229
+	if not text then -- 1229
+		return false -- 1230
+	end -- 1230
+	local content = text .. "\n" -- 1231
+	if not Content:save(path, content) then -- 1231
+		return false -- 1233
+	end -- 1233
+	Tools.sendWebIDEFileUpdate(path, true, content) -- 1235
+	return true -- 1236
+end -- 1236
+function readSpawnInfo(projectRoot, memoryScope) -- 1239
+	local path = Path(projectRoot, ".agent", memoryScope, SPAWN_INFO_FILE) -- 1240
+	if not Content:exist(path) then -- 1240
+		return nil -- 1241
+	end -- 1241
+	local text = Content:load(path) -- 1242
+	if type(text) ~= "string" or __TS__StringTrim(text) == "" then -- 1242
+		return nil -- 1243
+	end -- 1243
+	local value = safeJsonDecode(text) -- 1244
+	if value and not __TS__ArrayIsArray(value) and type(value) == "table" then -- 1244
+		return value -- 1246
+	end -- 1246
+	return nil -- 1248
+end -- 1248
+function getArtifactRelativeDir(memoryScope) -- 1251
+	return Path(".agent", memoryScope) -- 1252
+end -- 1252
+function getArtifactDir(projectRoot, memoryScope) -- 1255
+	return Path( -- 1256
+		projectRoot, -- 1256
+		getArtifactRelativeDir(memoryScope) -- 1256
+	) -- 1256
+end -- 1256
+function readSubAgentResultSummary(projectRoot, resultFilePath) -- 1259
+	if resultFilePath == "" then -- 1259
+		return "" -- 1260
+	end -- 1260
+	local path = Path(projectRoot, resultFilePath) -- 1261
+	if not Content:exist(path) then -- 1261
+		return "" -- 1262
+	end -- 1262
+	local text = sanitizeUTF8(Content:load(path)) -- 1263
+	if __TS__StringTrim(text) == "" then -- 1263
+		return "" -- 1264
+	end -- 1264
+	local marker = "\n## Summary\n" -- 1265
+	local start = string.find(text, marker, 1, true) -- 1266
+	if start ~= nil then -- 1266
+		return __TS__StringTrim(string.sub(text, start + #marker)) -- 1268
+	end -- 1268
+	return __TS__StringTrim(text) -- 1270
+end -- 1270
+function buildStructuredSubAgentMemoryEntry(record) -- 1273
+	local hasPassedValidation = false -- 1274
+	do -- 1274
+		local i = 0 -- 1275
+		while i < #record.completion.validation do -- 1275
+			local result = record.completion.validation[i + 1].result -- 1276
+			if result == "failed" then -- 1276
+				return nil -- 1281
+			end -- 1281
+			if result == "passed" then -- 1281
+				hasPassedValidation = true -- 1283
+			end -- 1283
+			i = i + 1 -- 1275
+		end -- 1275
+	end -- 1275
+	if not hasPassedValidation then -- 1275
+		return nil -- 1286
+	end -- 1286
+	local candidates = record.completion.learningCandidates -- 1287
+	local claims = {} -- 1288
+	local evidence = {} -- 1289
+	do -- 1289
+		local i = 0 -- 1290
+		while i < #candidates do -- 1290
+			do -- 1290
+				local candidate = candidates[i + 1] -- 1291
+				if candidate.confidence ~= "observed" or #candidate.evidence == 0 then -- 1291
+					goto __continue264 -- 1292
+				end -- 1292
+				claims[#claims + 1] = (("[" .. candidate.scope) .. "] ") .. candidate.claim -- 1293
+				do -- 1293
+					local j = 0 -- 1294
+					while j < #candidate.evidence and #evidence < SUB_AGENT_MEMORY_EVIDENCE_MAX_ITEMS do -- 1294
+						local item = candidate.evidence[j + 1] -- 1295
+						if __TS__ArrayIndexOf(evidence, item) < 0 then -- 1295
+							evidence[#evidence + 1] = item -- 1296
+						end -- 1296
+						j = j + 1 -- 1294
+					end -- 1294
+				end -- 1294
+			end -- 1294
+			::__continue264:: -- 1294
+			i = i + 1 -- 1290
+		end -- 1290
+	end -- 1290
+	local content = takeUtf8Head( -- 1299
+		table.concat(claims, "\n"), -- 1299
+		SUB_AGENT_MEMORY_ENTRY_MAX_CHARS -- 1299
+	) -- 1299
+	if content == "" then -- 1299
+		return nil -- 1300
+	end -- 1300
+	return { -- 1301
+		sourceSessionId = record.sessionId, -- 1302
+		sourceTaskId = record.sourceTaskId, -- 1303
+		content = content, -- 1304
+		evidence = evidence, -- 1305
+		createdAt = record.finishedAt -- 1306
+	} -- 1306
+end -- 1306
+function containsNormalizedText(text, query) -- 1310
+	local normalizedText = string.lower(sanitizeUTF8(text or "")) -- 1311
+	local normalizedQuery = string.lower(sanitizeUTF8(query or "")) -- 1312
+	if normalizedQuery == "" then -- 1312
+		return true -- 1313
+	end -- 1313
+	return ({string.find(normalizedText, normalizedQuery, 1, true)}) ~= nil -- 1314
+end -- 1314
+function getSubAgentDisplayKey(item) -- 1317
+	local goal = string.lower(__TS__StringTrim(sanitizeUTF8(item.goal or ""))) -- 1323
+	local title = string.lower(__TS__StringTrim(sanitizeUTF8(item.title or ""))) -- 1324
+	local label = goal ~= "" and goal or title -- 1325
+	return (((tostring(item.rootSessionId) .. ":") .. tostring(item.parentSessionId or 0)) .. ":") .. label -- 1326
+end -- 1326
+function writeSubAgentResultFile(session, record, resultText) -- 1329
+	local dir = getArtifactDir(session.projectRoot, session.memoryScope) -- 1330
+	if not Content:exist(dir) then -- 1330
+		ensureDirRecursive(dir) -- 1332
+	end -- 1332
+	local ____array_64 = __TS__SparseArrayNew( -- 1332
+		"# " .. (record.title ~= "" and record.title or "Sub Agent " .. tostring(record.sessionId)), -- 1335
+		"- Status: " .. record.status, -- 1336
+		"- Success: " .. (record.success and "true" or "false"), -- 1337
+		"- Outcome: " .. record.completion.outcome, -- 1338
+		"- Session ID: " .. tostring(record.sessionId), -- 1339
+		"- Source Task ID: " .. tostring(record.sourceTaskId), -- 1340
+		"- Goal: " .. record.goal, -- 1341
+		table.unpack(record.expectedOutput and record.expectedOutput ~= "" and ({"- Expected Output: " .. record.expectedOutput}) or ({})) -- 1342
 	) -- 1342
 	__TS__SparseArrayPush( -- 1342
 		____array_64, -- 1342
-		"- Finished At: " .. record.finishedAt, -- 1343
-		"", -- 1344
-		"## Validation", -- 1345
-		table.unpack(#record.completion.validation > 0 and __TS__ArrayMap( -- 1346
-			record.completion.validation, -- 1347
-			function(____, item) return ((("- " .. item.kind) .. ": ") .. item.result) .. (#item.evidence > 0 and (" (" .. table.concat(item.evidence, "; ")) .. ")" or "") end -- 1347
-		) or ({"- Not reported"})) -- 1347
-	) -- 1347
-	__TS__SparseArrayPush(____array_64, "", "## Recorded Evidence") -- 1347
-	local ____opt_56 = record.handoffEvidence -- 1347
-	__TS__SparseArrayPush( -- 1347
-		____array_64, -- 1347
-		table.unpack(____opt_56 and #____opt_56.modifiedFiles and __TS__ArrayMap( -- 1351
-			record.handoffEvidence.modifiedFiles, -- 1352
-			function(____, item) return "- modified: " .. item end -- 1352
-		) or ({"- modified: none recorded"})) -- 1352
-	) -- 1352
-	local ____opt_58 = record.handoffEvidence -- 1352
-	__TS__SparseArrayPush( -- 1352
-		____array_64, -- 1352
-		table.unpack(____opt_58 and ____opt_58.lastBuild and ({((((("- last build: " .. record.handoffEvidence.lastBuild.result) .. " path=") .. (record.handoffEvidence.lastBuild.path ~= "" and record.handoffEvidence.lastBuild.path or ".")) .. " (") .. record.handoffEvidence.lastBuild.evidence) .. ")"}) or ({"- last build: not run"})) -- 1354
-	) -- 1354
-	local ____opt_60 = record.handoffEvidence -- 1354
-	__TS__SparseArrayPush( -- 1354
-		____array_64, -- 1354
-		table.unpack(__TS__ArrayMap( -- 1357
-			____opt_60 and ____opt_60.commands or ({}), -- 1357
-			function(____, item) return ((((((("- command: " .. item.result) .. " mode=") .. item.mode) .. " ") .. item.command) .. " (") .. item.evidence) .. ")" end -- 1357
-		)) -- 1357
-	) -- 1357
-	local ____opt_62 = record.handoffEvidence -- 1357
-	__TS__SparseArrayPush( -- 1357
-		____array_64, -- 1357
+		table.unpack(record.filesHint and #record.filesHint > 0 and ({"- Files Hint: " .. table.concat(record.filesHint, ", ")}) or ({})) -- 1343
+	) -- 1343
+	__TS__SparseArrayPush( -- 1343
+		____array_64, -- 1343
+		"- Finished At: " .. record.finishedAt, -- 1344
+		"", -- 1345
+		"## Validation", -- 1346
+		table.unpack(#record.completion.validation > 0 and __TS__ArrayMap( -- 1347
+			record.completion.validation, -- 1348
+			function(____, item) return ((("- " .. item.kind) .. ": ") .. item.result) .. (#item.evidence > 0 and (" (" .. table.concat(item.evidence, "; ")) .. ")" or "") end -- 1348
+		) or ({"- Not reported"})) -- 1348
+	) -- 1348
+	__TS__SparseArrayPush(____array_64, "", "## Recorded Evidence") -- 1348
+	local ____opt_56 = record.handoffEvidence -- 1348
+	__TS__SparseArrayPush( -- 1348
+		____array_64, -- 1348
+		table.unpack(____opt_56 and #____opt_56.modifiedFiles and __TS__ArrayMap( -- 1352
+			record.handoffEvidence.modifiedFiles, -- 1353
+			function(____, item) return "- modified: " .. item end -- 1353
+		) or ({"- modified: none recorded"})) -- 1353
+	) -- 1353
+	local ____opt_58 = record.handoffEvidence -- 1353
+	__TS__SparseArrayPush( -- 1353
+		____array_64, -- 1353
+		table.unpack(____opt_58 and ____opt_58.lastBuild and ({((((("- last build: " .. record.handoffEvidence.lastBuild.result) .. " path=") .. (record.handoffEvidence.lastBuild.path ~= "" and record.handoffEvidence.lastBuild.path or ".")) .. " (") .. record.handoffEvidence.lastBuild.evidence) .. ")"}) or ({"- last build: not run"})) -- 1355
+	) -- 1355
+	local ____opt_60 = record.handoffEvidence -- 1355
+	__TS__SparseArrayPush( -- 1355
+		____array_64, -- 1355
 		table.unpack(__TS__ArrayMap( -- 1358
-			____opt_62 and ____opt_62.authoritativeSources or ({}), -- 1358
-			function(____, item) return (((("- authoritative source: " .. item.result) .. " ") .. item.source) .. " query=") .. item.query end -- 1358
+			____opt_60 and ____opt_60.commands or ({}), -- 1358
+			function(____, item) return ((((((("- command: " .. item.result) .. " mode=") .. item.mode) .. " ") .. item.command) .. " (") .. item.evidence) .. ")" end -- 1358
 		)) -- 1358
 	) -- 1358
+	local ____opt_62 = record.handoffEvidence -- 1358
 	__TS__SparseArrayPush( -- 1358
 		____array_64, -- 1358
-		"", -- 1359
-		"## Known Issues", -- 1360
-		table.unpack(#record.completion.knownIssues > 0 and __TS__ArrayMap( -- 1361
-			record.completion.knownIssues, -- 1361
-			function(____, item) return "- " .. item end -- 1361
-		) or ({"- None reported"})) -- 1361
-	) -- 1361
-	__TS__SparseArrayPush( -- 1361
-		____array_64, -- 1361
-		"", -- 1362
-		"## Assumptions", -- 1363
-		table.unpack(#record.completion.assumptions > 0 and __TS__ArrayMap( -- 1364
-			record.completion.assumptions, -- 1364
-			function(____, item) return "- " .. item end -- 1364
-		) or ({"- None reported"})) -- 1364
-	) -- 1364
-	__TS__SparseArrayPush(____array_64, "", "## Summary", resultText ~= "" and resultText or "(empty)") -- 1364
-	local lines = {__TS__SparseArraySpread(____array_64)} -- 1333
-	local path = Path(session.projectRoot, record.resultFilePath) -- 1369
-	local content = table.concat(lines, "\n") .. "\n" -- 1370
-	if not Content:save(path, content) then -- 1370
-		return false -- 1372
-	end -- 1372
-	Tools.sendWebIDEFileUpdate(path, true, content) -- 1374
-	return true -- 1375
-end -- 1375
-function listSubAgentResultRecords(projectRoot, rootSessionId) -- 1378
-	local dir = Path(projectRoot, ".agent", "subagents") -- 1379
-	if not Content:exist(dir) or not Content:isdir(dir) then -- 1379
-		return {} -- 1380
-	end -- 1380
-	local items = {} -- 1381
-	for ____, rawPath in ipairs(Content:getDirs(dir)) do -- 1382
-		do -- 1382
-			local path = Content:isAbsolutePath(rawPath) and rawPath or Path(dir, rawPath) -- 1383
-			if not Content:exist(path) or not Content:isdir(path) then -- 1383
-				goto __continue284 -- 1384
-			end -- 1384
-			local info = readSpawnInfo( -- 1385
-				projectRoot, -- 1385
-				Path( -- 1385
-					"subagents", -- 1385
-					Path:getFilename(path) -- 1385
-				) -- 1385
-			) -- 1385
-			if not info then -- 1385
-				goto __continue284 -- 1386
-			end -- 1386
-			local sessionId = tonumber(info.sessionId) -- 1387
-			local infoRootSessionId = tonumber(info.rootSessionId) -- 1388
-			local sourceTaskId = tonumber(info.sourceTaskId) -- 1389
-			local status = sanitizeUTF8(toStr(info.status)) -- 1390
-			if not (sessionId and sessionId > 0) or not (infoRootSessionId and infoRootSessionId > 0) or infoRootSessionId ~= rootSessionId then -- 1390
-				goto __continue284 -- 1391
-			end -- 1391
-			if status ~= "DONE" and status ~= "FAILED" and status ~= "STOPPED" then -- 1391
+		table.unpack(__TS__ArrayMap( -- 1359
+			____opt_62 and ____opt_62.authoritativeSources or ({}), -- 1359
+			function(____, item) return (((("- authoritative source: " .. item.result) .. " ") .. item.source) .. " query=") .. item.query end -- 1359
+		)) -- 1359
+	) -- 1359
+	__TS__SparseArrayPush( -- 1359
+		____array_64, -- 1359
+		"", -- 1360
+		"## Known Issues", -- 1361
+		table.unpack(#record.completion.knownIssues > 0 and __TS__ArrayMap( -- 1362
+			record.completion.knownIssues, -- 1362
+			function(____, item) return "- " .. item end -- 1362
+		) or ({"- None reported"})) -- 1362
+	) -- 1362
+	__TS__SparseArrayPush( -- 1362
+		____array_64, -- 1362
+		"", -- 1363
+		"## Assumptions", -- 1364
+		table.unpack(#record.completion.assumptions > 0 and __TS__ArrayMap( -- 1365
+			record.completion.assumptions, -- 1365
+			function(____, item) return "- " .. item end -- 1365
+		) or ({"- None reported"})) -- 1365
+	) -- 1365
+	__TS__SparseArrayPush(____array_64, "", "## Summary", resultText ~= "" and resultText or "(empty)") -- 1365
+	local lines = {__TS__SparseArraySpread(____array_64)} -- 1334
+	local path = Path(session.projectRoot, record.resultFilePath) -- 1370
+	local content = table.concat(lines, "\n") .. "\n" -- 1371
+	if not Content:save(path, content) then -- 1371
+		return false -- 1373
+	end -- 1373
+	Tools.sendWebIDEFileUpdate(path, true, content) -- 1375
+	return true -- 1376
+end -- 1376
+function listSubAgentResultRecords(projectRoot, rootSessionId) -- 1379
+	local dir = Path(projectRoot, ".agent", "subagents") -- 1380
+	if not Content:exist(dir) or not Content:isdir(dir) then -- 1380
+		return {} -- 1381
+	end -- 1381
+	local items = {} -- 1382
+	for ____, rawPath in ipairs(Content:getDirs(dir)) do -- 1383
+		do -- 1383
+			local path = Content:isAbsolutePath(rawPath) and rawPath or Path(dir, rawPath) -- 1384
+			if not Content:exist(path) or not Content:isdir(path) then -- 1384
+				goto __continue284 -- 1385
+			end -- 1385
+			local info = readSpawnInfo( -- 1386
+				projectRoot, -- 1386
+				Path( -- 1386
+					"subagents", -- 1386
+					Path:getFilename(path) -- 1386
+				) -- 1386
+			) -- 1386
+			if not info then -- 1386
+				goto __continue284 -- 1387
+			end -- 1387
+			local sessionId = tonumber(info.sessionId) -- 1388
+			local infoRootSessionId = tonumber(info.rootSessionId) -- 1389
+			local sourceTaskId = tonumber(info.sourceTaskId) -- 1390
+			local status = sanitizeUTF8(toStr(info.status)) -- 1391
+			if not (sessionId and sessionId > 0) or not (infoRootSessionId and infoRootSessionId > 0) or infoRootSessionId ~= rootSessionId then -- 1391
 				goto __continue284 -- 1392
 			end -- 1392
-			local artifactDir = sanitizeUTF8(toStr(info.artifactDir)) -- 1393
-			items[#items + 1] = { -- 1394
-				sessionId = sessionId, -- 1395
-				rootSessionId = infoRootSessionId, -- 1396
-				parentSessionId = tonumber(info.parentSessionId) or nil, -- 1397
-				title = sanitizeUTF8(toStr(info.title)), -- 1398
-				prompt = sanitizeUTF8(toStr(info.prompt)), -- 1399
-				goal = sanitizeUTF8(toStr(info.goal)), -- 1400
-				expectedOutput = sanitizeUTF8(toStr(info.expectedOutput)), -- 1401
-				filesHint = __TS__ArrayIsArray(info.filesHint) and __TS__ArrayMap( -- 1402
-					__TS__ArrayFilter( -- 1403
-						info.filesHint, -- 1403
-						function(____, item) return type(item) == "string" end -- 1403
-					), -- 1403
-					function(____, item) return sanitizeUTF8(item) end -- 1403
-				) or ({}), -- 1403
-				status = status == "FAILED" and "FAILED" or (status == "STOPPED" and "STOPPED" or "DONE"), -- 1405
-				success = info.success == true, -- 1406
-				cleared = info.cleared == true, -- 1407
-				resultFilePath = sanitizeUTF8(toStr(info.resultFilePath)), -- 1408
-				artifactDir = artifactDir ~= "" and artifactDir or getArtifactRelativeDir(Path( -- 1409
-					"subagents", -- 1409
-					Path:getFilename(path) -- 1409
-				)), -- 1409
-				sourceTaskId = sourceTaskId or 0, -- 1410
-				changeSet = decodeChangeSetSummary(info.changeSet), -- 1411
-				handoffEvidence = decodeHandoffEvidence(info.handoffEvidence), -- 1412
-				memoryEntry = decodeSubAgentMemoryEntry(info.memoryEntry), -- 1413
-				memoryEntryError = sanitizeUTF8(toStr(info.memoryEntryError)), -- 1414
-				completion = normalizeAgentCompletionReport(info.completion), -- 1415
-				createdAt = sanitizeUTF8(toStr(info.createdAt)), -- 1416
-				finishedAt = sanitizeUTF8(toStr(info.finishedAt)), -- 1417
-				createdAtTs = tonumber(info.createdAtTs) or 0, -- 1418
-				finishedAtTs = tonumber(info.finishedAtTs) or 0 -- 1419
-			} -- 1419
-		end -- 1419
-		::__continue284:: -- 1419
-	end -- 1419
-	__TS__ArraySort( -- 1422
-		items, -- 1422
-		function(____, a, b) return a.finishedAtTs > b.finishedAtTs and -1 or (a.finishedAtTs < b.finishedAtTs and 1 or 0) end -- 1422
-	) -- 1422
-	return items -- 1423
-end -- 1423
-function normalizePromptText(prompt) -- 1587
-	return __TS__StringTrim(truncateAgentUserPrompt(prompt or "")) -- 1588
-end -- 1588
-function normalizePromptTextSafe(prompt) -- 1591
-	if type(prompt) == "string" then -- 1591
-		local normalized = normalizePromptText(prompt) -- 1593
-		if normalized ~= "" then -- 1593
-			return normalized -- 1594
-		end -- 1594
-		local sanitized = __TS__StringTrim(sanitizeUTF8(prompt)) -- 1595
-		if sanitized ~= "" then -- 1595
-			return truncateAgentUserPrompt(sanitized) -- 1597
-		end -- 1597
-		return "" -- 1599
-	end -- 1599
-	local text = __TS__StringTrim(sanitizeUTF8(toStr(prompt))) -- 1601
-	if text == "" then -- 1601
-		return "" -- 1602
-	end -- 1602
-	return truncateAgentUserPrompt(text) -- 1603
-end -- 1603
-function buildSubAgentPromptFallback(title, expectedOutput, filesHint) -- 1606
-	local sections = {} -- 1607
-	local normalizedTitle = __TS__StringTrim(sanitizeUTF8(title or "")) -- 1608
-	local normalizedExpected = __TS__StringTrim(sanitizeUTF8(expectedOutput or "")) -- 1609
-	local normalizedFiles = __TS__ArrayFilter( -- 1610
-		__TS__ArrayMap( -- 1610
-			__TS__ArrayFilter( -- 1610
-				filesHint or ({}), -- 1610
-				function(____, item) return type(item) == "string" end -- 1611
-			), -- 1611
-			function(____, item) return __TS__StringTrim(sanitizeUTF8(item)) end -- 1612
-		), -- 1612
-		function(____, item) return item ~= "" end -- 1613
-	) -- 1613
-	if normalizedTitle ~= "" then -- 1613
-		sections[#sections + 1] = "Task: " .. normalizedTitle -- 1615
-	end -- 1615
-	if normalizedExpected ~= "" then -- 1615
-		sections[#sections + 1] = "Expected output: " .. normalizedExpected -- 1618
-	end -- 1618
-	if #normalizedFiles > 0 then -- 1618
-		sections[#sections + 1] = "Files hint:\n- " .. table.concat(normalizedFiles, "\n- ") -- 1621
-	end -- 1621
-	return __TS__StringTrim(table.concat(sections, "\n\n")) -- 1623
-end -- 1623
-function normalizeSessionRuntimeState(session) -- 1626
-	if session.currentTaskId == nil or session.currentTaskStatus ~= "RUNNING" then -- 1626
-		return session -- 1628
-	end -- 1628
-	if activeStopTokens[session.currentTaskId] ~= nil then -- 1628
-		return session -- 1631
-	end -- 1631
-	if activeLocalAgentControls[session.currentTaskId] ~= nil then -- 1631
-		return session -- 1634
-	end -- 1634
-	local pendingToolRows = queryRows(("SELECT id, result_json FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND tool IN (?, ?, ?) AND status IN ('PENDING', 'RUNNING')", { -- 1636
-		session.id, -- 1639
-		session.currentTaskId, -- 1639
-		"fetch_url", -- 1639
-		"execute_command", -- 1639
-		"analyze_image" -- 1639
-	}) or ({}) -- 1639
-	if #pendingToolRows > 0 then -- 1639
-		local t = now() -- 1642
-		do -- 1642
-			local i = 0 -- 1643
-			while i < #pendingToolRows do -- 1643
-				local row = pendingToolRows[i + 1] -- 1644
-				local result = decodeJsonObject(toStr(row[2])) or ({}) -- 1645
-				result.success = false -- 1646
-				result.state = "failed" -- 1647
-				result.interrupted = true -- 1648
-				result.message = "tool call was interrupted because the program exited before it completed." -- 1649
-				DB:exec( -- 1650
-					("UPDATE " .. TABLE_STEP) .. " SET status = 'FAILED', result_json = ?, updated_at = ? WHERE id = ?", -- 1650
-					{ -- 1652
-						encodeJson(result), -- 1652
-						t, -- 1652
-						row[1] -- 1652
-					} -- 1652
-				) -- 1652
-				i = i + 1 -- 1643
-			end -- 1643
-		end -- 1643
-		Tools.setTaskStatus(session.currentTaskId, "FAILED") -- 1655
-		setSessionState(session.id, "FAILED", session.currentTaskId, "FAILED") -- 1656
-		return __TS__ObjectAssign({}, session, {status = "FAILED", currentTaskStatus = "FAILED", updatedAt = t}) -- 1657
-	end -- 1657
-	Tools.setTaskStatus(session.currentTaskId, "STOPPED") -- 1664
-	setSessionState(session.id, "STOPPED", session.currentTaskId, "STOPPED") -- 1665
-	return __TS__ObjectAssign( -- 1666
-		{}, -- 1666
-		session, -- 1667
-		{ -- 1666
-			status = "STOPPED", -- 1668
-			currentTaskStatus = "STOPPED", -- 1669
-			updatedAt = now() -- 1670
-		} -- 1670
-	) -- 1670
-end -- 1670
-function setSessionState(sessionId, status, currentTaskId, currentTaskStatus) -- 1674
-	DB:exec( -- 1675
-		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET status = ?, current_task_id = ?, current_task_status = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1675
-		{ -- 1679
-			status, -- 1680
-			currentTaskId or 0, -- 1681
-			currentTaskStatus or status, -- 1682
-			now(), -- 1683
-			sessionId -- 1684
-		} -- 1684
-	) -- 1684
-end -- 1684
-function decodeSessionMetrics(text) -- 1689
-	local metrics = decodeJsonObject(text) -- 1690
-	local context = metrics and metrics.context -- 1691
-	if (context and context.source) == "llm_input_estimate" and type(context.maxTokens) == "number" and context.maxTokens > 0 and type(context.messagesTokens) == "number" then -- 1691
-		local usedTokens = context.messagesTokens + (context.optionsTokens or 0) + (context.toolDefinitionsTokens or 0) + (context.structuralOverhead or 0) -- 1694
-		return __TS__ObjectAssign( -- 1696
-			{}, -- 1696
-			metrics, -- 1697
-			{context = __TS__ObjectAssign( -- 1696
-				{}, -- 1698
-				context, -- 1699
-				{ -- 1698
-					usedTokens = usedTokens, -- 1700
-					ratio = math.max( -- 1701
-						0, -- 1701
-						math.min(1, usedTokens / context.maxTokens) -- 1701
-					), -- 1701
-					source = "llm_input_only_estimate" -- 1702
-				} -- 1702
-			)} -- 1702
-		) -- 1702
-	end -- 1702
-	return metrics -- 1706
-end -- 1706
-function mergeAgentMetrics(current, next) -- 1709
-	return __TS__ObjectAssign({}, current or ({}), next) -- 1710
-end -- 1710
-function updateSessionMetrics(sessionId, metrics) -- 1716
-	local session = getSessionItem(sessionId) -- 1717
-	if not session then -- 1717
-		return nil -- 1718
-	end -- 1718
-	local merged = mergeAgentMetrics(session.metrics, metrics) -- 1719
-	DB:exec( -- 1720
-		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET metrics_json = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1720
-		{ -- 1724
-			encodeJson(merged), -- 1725
-			now(), -- 1726
-			sessionId -- 1727
-		} -- 1727
-	) -- 1727
-	return merged -- 1730
-end -- 1730
-function clearSessionTokenUsage(sessionId) -- 1733
-	local session = getSessionItem(sessionId) -- 1734
-	if not session then -- 1734
-		return nil -- 1735
-	end -- 1735
-	local metrics = __TS__ObjectAssign({}, session.metrics or ({})) -- 1736
-	__TS__Delete(metrics, "usage") -- 1737
-	__TS__Delete(metrics, "visionUsage") -- 1738
-	DB:exec( -- 1739
-		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET metrics_json = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1739
-		{ -- 1743
-			encodeJson(metrics), -- 1744
-			now(), -- 1745
-			sessionId -- 1746
-		} -- 1746
-	) -- 1746
-	return metrics -- 1749
-end -- 1749
-function getInitialTokenUsage(session) -- 1752
-	local ____opt_115 = session.metrics -- 1752
-	local usage = ____opt_115 and ____opt_115.usage -- 1753
-	if not usage or (usage.requestCount or 0) <= 0 then -- 1753
-		return nil -- 1754
-	end -- 1754
-	return { -- 1755
-		inputTokens = usage.inputTokens or 0, -- 1756
-		outputTokens = usage.outputTokens or 0, -- 1757
-		totalTokens = usage.totalTokens, -- 1758
-		cachedInputTokens = usage.cachedInputTokens, -- 1759
-		cacheMissInputTokens = usage.cacheMissInputTokens, -- 1760
-		reasoningOutputTokens = usage.reasoningOutputTokens, -- 1761
-		requestCount = usage.requestCount or 0, -- 1762
-		cacheReportedRequestCount = usage.cacheReportedRequestCount, -- 1763
-		model = usage.model or "", -- 1764
-		phase = usage.phase or "", -- 1765
-		step = usage.step or 0, -- 1766
-		updatedAt = usage.updatedAt or now() -- 1767
-	} -- 1767
-end -- 1767
-function setSessionStateForTaskEvent(sessionId, taskId, status, currentTaskStatus) -- 1771
-	if taskId == nil or taskId <= 0 then -- 1771
-		setSessionState(sessionId, status, taskId, currentTaskStatus) -- 1773
-		return -- 1774
-	end -- 1774
-	local row = getSessionRow(sessionId) -- 1776
-	if not row then -- 1776
-		return -- 1777
-	end -- 1777
-	local session = rowToSession(row) -- 1778
-	if session.currentTaskId ~= taskId then -- 1778
-		Log( -- 1780
-			"Info", -- 1780
-			(((("[AgentSession] ignore stale task event session=" .. tostring(sessionId)) .. " eventTask=") .. tostring(taskId)) .. " currentTask=") .. tostring(session.currentTaskId) -- 1780
-		) -- 1780
-		return -- 1781
-	end -- 1781
-	setSessionState(sessionId, status, taskId, currentTaskStatus) -- 1783
-end -- 1783
-function insertMessage(sessionId, role, content, taskId, displayContent) -- 1786
-	local t = now() -- 1787
-	DB:exec( -- 1788
-		("INSERT INTO " .. TABLE_MESSAGE) .. "(session_id, task_id, role, content, display_content, created_at, updated_at)\n\t\tVALUES(?, ?, ?, ?, ?, ?, ?)", -- 1788
-		{ -- 1791
-			sessionId, -- 1792
-			taskId or 0, -- 1793
-			role, -- 1794
-			sanitizeUTF8(content), -- 1795
-			displayContent and sanitizeUTF8(displayContent) or "", -- 1796
-			t, -- 1797
-			t -- 1798
-		} -- 1798
-	) -- 1798
-	return getLastInsertRowId() -- 1801
-end -- 1801
-function updateMessage(messageId, content) -- 1804
-	DB:exec( -- 1805
-		("UPDATE " .. TABLE_MESSAGE) .. " SET content = ?, updated_at = ? WHERE id = ?", -- 1805
-		{ -- 1807
-			sanitizeUTF8(content), -- 1807
-			now(), -- 1807
-			messageId -- 1807
-		} -- 1807
-	) -- 1807
-end -- 1807
-function updateUserMessageForTask(messageId, content, taskId) -- 1811
-	DB:exec( -- 1812
-		("UPDATE " .. TABLE_MESSAGE) .. "\n\t\tSET content = ?, task_id = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1812
-		{ -- 1816
-			sanitizeUTF8(content), -- 1816
-			taskId, -- 1816
-			now(), -- 1816
-			messageId -- 1816
-		} -- 1816
-	) -- 1816
-end -- 1816
-function removeContinuableTaskSummary(session) -- 1876
-	local taskId = session.currentTaskId -- 1877
-	if taskId == nil then -- 1877
-		return -- 1878
-	end -- 1878
-	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ? AND task_id = ? AND role = ?", {session.id, taskId, "assistant"}) -- 1879
-end -- 1879
-function upsertAssistantMessage(sessionId, taskId, content) -- 1891
-	local row = queryOne(("SELECT id FROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND role = ?\n\t\tORDER BY id DESC LIMIT 1", {sessionId, taskId, "assistant"}) -- 1892
-	if row and type(row[1]) == "number" then -- 1892
-		updateMessage(row[1], content) -- 1899
-		return row[1] -- 1900
-	end -- 1900
-	return insertMessage(sessionId, "assistant", content, taskId) -- 1902
-end -- 1902
-function upsertStep(sessionId, taskId, step, tool, patch) -- 1905
-	local row = queryOne(("SELECT id FROM " .. TABLE_STEP) .. " WHERE session_id = ? AND task_id = ? AND step = ?", {sessionId, taskId, step}) -- 1915
-	local reason = sanitizeUTF8(patch.reason or "") -- 1919
-	local reasoningContent = sanitizeUTF8(patch.reasoningContent or "") -- 1920
-	local paramsJson = patch.params and encodeJson(patch.params) or "" -- 1921
-	local resultJson = patch.result and encodeJson(patch.result) or "" -- 1922
-	local filesJson = patch.files and encodeJson(patch.files) or "" -- 1923
-	local statusPatch = patch.status or "" -- 1924
-	local status = patch.status or "PENDING" -- 1925
-	if not row then -- 1925
-		local t = now() -- 1927
-		DB:exec(("INSERT INTO " .. TABLE_STEP) .. "(session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at)\n\t\t\tVALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", { -- 1928
-			sessionId, -- 1932
-			taskId, -- 1933
-			step, -- 1934
-			tool, -- 1935
-			status, -- 1936
-			reason, -- 1937
-			reasoningContent, -- 1938
-			paramsJson, -- 1939
-			resultJson, -- 1940
-			patch.checkpointId or 0, -- 1941
-			patch.checkpointSeq or 0, -- 1942
-			filesJson, -- 1943
-			t, -- 1944
-			t -- 1945
-		}) -- 1945
-		return -- 1948
-	end -- 1948
-	DB:exec( -- 1950
-		("UPDATE " .. TABLE_STEP) .. "\n\t\tSET tool = ?, status = CASE WHEN ? = '' THEN status ELSE ? END,\n\t\t\treason = CASE WHEN ? = '' THEN reason ELSE ? END,\n\t\t\treasoning_content = CASE WHEN ? = '' THEN reasoning_content ELSE ? END,\n\t\t\tparams_json = CASE WHEN ? = '' THEN params_json ELSE ? END,\n\t\t\tresult_json = CASE WHEN ? = '' THEN result_json ELSE ? END,\n\t\t\tcheckpoint_id = CASE WHEN ? > 0 THEN ? ELSE checkpoint_id END,\n\t\t\tcheckpoint_seq = CASE WHEN ? > 0 THEN ? ELSE checkpoint_seq END,\n\t\t\tfiles_json = CASE WHEN ? = '' THEN files_json ELSE ? END,\n\t\t\tupdated_at = ?\n\t\tWHERE id = ?", -- 1950
-		{ -- 1962
-			tool, -- 1963
-			statusPatch, -- 1964
-			status, -- 1965
-			reason, -- 1966
+			if status ~= "DONE" and status ~= "FAILED" and status ~= "STOPPED" then -- 1392
+				goto __continue284 -- 1393
+			end -- 1393
+			local artifactDir = sanitizeUTF8(toStr(info.artifactDir)) -- 1394
+			items[#items + 1] = { -- 1395
+				sessionId = sessionId, -- 1396
+				rootSessionId = infoRootSessionId, -- 1397
+				parentSessionId = tonumber(info.parentSessionId) or nil, -- 1398
+				title = sanitizeUTF8(toStr(info.title)), -- 1399
+				prompt = sanitizeUTF8(toStr(info.prompt)), -- 1400
+				goal = sanitizeUTF8(toStr(info.goal)), -- 1401
+				expectedOutput = sanitizeUTF8(toStr(info.expectedOutput)), -- 1402
+				filesHint = __TS__ArrayIsArray(info.filesHint) and __TS__ArrayMap( -- 1403
+					__TS__ArrayFilter( -- 1404
+						info.filesHint, -- 1404
+						function(____, item) return type(item) == "string" end -- 1404
+					), -- 1404
+					function(____, item) return sanitizeUTF8(item) end -- 1404
+				) or ({}), -- 1404
+				status = status == "FAILED" and "FAILED" or (status == "STOPPED" and "STOPPED" or "DONE"), -- 1406
+				success = info.success == true, -- 1407
+				cleared = info.cleared == true, -- 1408
+				resultFilePath = sanitizeUTF8(toStr(info.resultFilePath)), -- 1409
+				artifactDir = artifactDir ~= "" and artifactDir or getArtifactRelativeDir(Path( -- 1410
+					"subagents", -- 1410
+					Path:getFilename(path) -- 1410
+				)), -- 1410
+				sourceTaskId = sourceTaskId or 0, -- 1411
+				changeSet = decodeChangeSetSummary(info.changeSet), -- 1412
+				handoffEvidence = decodeHandoffEvidence(info.handoffEvidence), -- 1413
+				memoryEntry = decodeSubAgentMemoryEntry(info.memoryEntry), -- 1414
+				memoryEntryError = sanitizeUTF8(toStr(info.memoryEntryError)), -- 1415
+				completion = normalizeAgentCompletionReport(info.completion), -- 1416
+				createdAt = sanitizeUTF8(toStr(info.createdAt)), -- 1417
+				finishedAt = sanitizeUTF8(toStr(info.finishedAt)), -- 1418
+				createdAtTs = tonumber(info.createdAtTs) or 0, -- 1419
+				finishedAtTs = tonumber(info.finishedAtTs) or 0 -- 1420
+			} -- 1420
+		end -- 1420
+		::__continue284:: -- 1420
+	end -- 1420
+	__TS__ArraySort( -- 1423
+		items, -- 1423
+		function(____, a, b) return a.finishedAtTs > b.finishedAtTs and -1 or (a.finishedAtTs < b.finishedAtTs and 1 or 0) end -- 1423
+	) -- 1423
+	return items -- 1424
+end -- 1424
+function normalizePromptText(prompt) -- 1588
+	return __TS__StringTrim(truncateAgentUserPrompt(prompt or "")) -- 1589
+end -- 1589
+function normalizePromptTextSafe(prompt) -- 1592
+	if type(prompt) == "string" then -- 1592
+		local normalized = normalizePromptText(prompt) -- 1594
+		if normalized ~= "" then -- 1594
+			return normalized -- 1595
+		end -- 1595
+		local sanitized = __TS__StringTrim(sanitizeUTF8(prompt)) -- 1596
+		if sanitized ~= "" then -- 1596
+			return truncateAgentUserPrompt(sanitized) -- 1598
+		end -- 1598
+		return "" -- 1600
+	end -- 1600
+	local text = __TS__StringTrim(sanitizeUTF8(toStr(prompt))) -- 1602
+	if text == "" then -- 1602
+		return "" -- 1603
+	end -- 1603
+	return truncateAgentUserPrompt(text) -- 1604
+end -- 1604
+function buildSubAgentPromptFallback(title, expectedOutput, filesHint) -- 1607
+	local sections = {} -- 1608
+	local normalizedTitle = __TS__StringTrim(sanitizeUTF8(title or "")) -- 1609
+	local normalizedExpected = __TS__StringTrim(sanitizeUTF8(expectedOutput or "")) -- 1610
+	local normalizedFiles = __TS__ArrayFilter( -- 1611
+		__TS__ArrayMap( -- 1611
+			__TS__ArrayFilter( -- 1611
+				filesHint or ({}), -- 1611
+				function(____, item) return type(item) == "string" end -- 1612
+			), -- 1612
+			function(____, item) return __TS__StringTrim(sanitizeUTF8(item)) end -- 1613
+		), -- 1613
+		function(____, item) return item ~= "" end -- 1614
+	) -- 1614
+	if normalizedTitle ~= "" then -- 1614
+		sections[#sections + 1] = "Task: " .. normalizedTitle -- 1616
+	end -- 1616
+	if normalizedExpected ~= "" then -- 1616
+		sections[#sections + 1] = "Expected output: " .. normalizedExpected -- 1619
+	end -- 1619
+	if #normalizedFiles > 0 then -- 1619
+		sections[#sections + 1] = "Files hint:\n- " .. table.concat(normalizedFiles, "\n- ") -- 1622
+	end -- 1622
+	return __TS__StringTrim(table.concat(sections, "\n\n")) -- 1624
+end -- 1624
+function normalizeSessionRuntimeState(session) -- 1627
+	if session.currentTaskId == nil or session.currentTaskStatus ~= "RUNNING" then -- 1627
+		return session -- 1629
+	end -- 1629
+	if activeStopTokens[session.currentTaskId] ~= nil then -- 1629
+		return session -- 1632
+	end -- 1632
+	if activeLocalAgentControls[session.currentTaskId] ~= nil then -- 1632
+		return session -- 1635
+	end -- 1635
+	local pendingToolRows = queryRows(("SELECT id, result_json FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND tool IN (?, ?, ?) AND status IN ('PENDING', 'RUNNING')", { -- 1637
+		session.id, -- 1640
+		session.currentTaskId, -- 1640
+		"fetch_url", -- 1640
+		"execute_command", -- 1640
+		"analyze_image" -- 1640
+	}) or ({}) -- 1640
+	if #pendingToolRows > 0 then -- 1640
+		local t = now() -- 1643
+		do -- 1643
+			local i = 0 -- 1644
+			while i < #pendingToolRows do -- 1644
+				local row = pendingToolRows[i + 1] -- 1645
+				local result = decodeJsonObject(toStr(row[2])) or ({}) -- 1646
+				result.success = false -- 1647
+				result.state = "failed" -- 1648
+				result.interrupted = true -- 1649
+				result.message = "tool call was interrupted because the program exited before it completed." -- 1650
+				DB:exec( -- 1651
+					("UPDATE " .. TABLE_STEP) .. " SET status = 'FAILED', result_json = ?, updated_at = ? WHERE id = ?", -- 1651
+					{ -- 1653
+						encodeJson(result), -- 1653
+						t, -- 1653
+						row[1] -- 1653
+					} -- 1653
+				) -- 1653
+				i = i + 1 -- 1644
+			end -- 1644
+		end -- 1644
+		Tools.setTaskStatus(session.currentTaskId, "FAILED") -- 1656
+		setSessionState(session.id, "FAILED", session.currentTaskId, "FAILED") -- 1657
+		return __TS__ObjectAssign({}, session, {status = "FAILED", currentTaskStatus = "FAILED", updatedAt = t}) -- 1658
+	end -- 1658
+	Tools.setTaskStatus(session.currentTaskId, "STOPPED") -- 1665
+	setSessionState(session.id, "STOPPED", session.currentTaskId, "STOPPED") -- 1666
+	return __TS__ObjectAssign( -- 1667
+		{}, -- 1667
+		session, -- 1668
+		{ -- 1667
+			status = "STOPPED", -- 1669
+			currentTaskStatus = "STOPPED", -- 1670
+			updatedAt = now() -- 1671
+		} -- 1671
+	) -- 1671
+end -- 1671
+function setSessionState(sessionId, status, currentTaskId, currentTaskStatus) -- 1675
+	DB:exec( -- 1676
+		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET status = ?, current_task_id = ?, current_task_status = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1676
+		{ -- 1680
+			status, -- 1681
+			currentTaskId or 0, -- 1682
+			currentTaskStatus or status, -- 1683
+			now(), -- 1684
+			sessionId -- 1685
+		} -- 1685
+	) -- 1685
+end -- 1685
+function decodeSessionMetrics(text) -- 1690
+	local metrics = decodeJsonObject(text) -- 1691
+	local context = metrics and metrics.context -- 1692
+	if (context and context.source) == "llm_input_estimate" and type(context.maxTokens) == "number" and context.maxTokens > 0 and type(context.messagesTokens) == "number" then -- 1692
+		local usedTokens = context.messagesTokens + (context.optionsTokens or 0) + (context.toolDefinitionsTokens or 0) + (context.structuralOverhead or 0) -- 1695
+		return __TS__ObjectAssign( -- 1697
+			{}, -- 1697
+			metrics, -- 1698
+			{context = __TS__ObjectAssign( -- 1697
+				{}, -- 1699
+				context, -- 1700
+				{ -- 1699
+					usedTokens = usedTokens, -- 1701
+					ratio = math.max( -- 1702
+						0, -- 1702
+						math.min(1, usedTokens / context.maxTokens) -- 1702
+					), -- 1702
+					source = "llm_input_only_estimate" -- 1703
+				} -- 1703
+			)} -- 1703
+		) -- 1703
+	end -- 1703
+	return metrics -- 1707
+end -- 1707
+function mergeAgentMetrics(current, next) -- 1710
+	return __TS__ObjectAssign({}, current or ({}), next) -- 1711
+end -- 1711
+function updateSessionMetrics(sessionId, metrics) -- 1717
+	local session = getSessionItem(sessionId) -- 1718
+	if not session then -- 1718
+		return nil -- 1719
+	end -- 1719
+	local merged = mergeAgentMetrics(session.metrics, metrics) -- 1720
+	DB:exec( -- 1721
+		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET metrics_json = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1721
+		{ -- 1725
+			encodeJson(merged), -- 1726
+			now(), -- 1727
+			sessionId -- 1728
+		} -- 1728
+	) -- 1728
+	return merged -- 1731
+end -- 1731
+function clearSessionTokenUsage(sessionId) -- 1734
+	local session = getSessionItem(sessionId) -- 1735
+	if not session then -- 1735
+		return nil -- 1736
+	end -- 1736
+	local metrics = __TS__ObjectAssign({}, session.metrics or ({})) -- 1737
+	__TS__Delete(metrics, "usage") -- 1738
+	__TS__Delete(metrics, "visionUsage") -- 1739
+	DB:exec( -- 1740
+		("UPDATE " .. TABLE_SESSION) .. "\n\t\tSET metrics_json = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1740
+		{ -- 1744
+			encodeJson(metrics), -- 1745
+			now(), -- 1746
+			sessionId -- 1747
+		} -- 1747
+	) -- 1747
+	return metrics -- 1750
+end -- 1750
+function getInitialTokenUsage(session) -- 1753
+	local ____opt_115 = session.metrics -- 1753
+	local usage = ____opt_115 and ____opt_115.usage -- 1754
+	if not usage or (usage.requestCount or 0) <= 0 then -- 1754
+		return nil -- 1755
+	end -- 1755
+	return { -- 1756
+		inputTokens = usage.inputTokens or 0, -- 1757
+		outputTokens = usage.outputTokens or 0, -- 1758
+		totalTokens = usage.totalTokens, -- 1759
+		cachedInputTokens = usage.cachedInputTokens, -- 1760
+		cacheMissInputTokens = usage.cacheMissInputTokens, -- 1761
+		reasoningOutputTokens = usage.reasoningOutputTokens, -- 1762
+		requestCount = usage.requestCount or 0, -- 1763
+		cacheReportedRequestCount = usage.cacheReportedRequestCount, -- 1764
+		model = usage.model or "", -- 1765
+		phase = usage.phase or "", -- 1766
+		step = usage.step or 0, -- 1767
+		updatedAt = usage.updatedAt or now() -- 1768
+	} -- 1768
+end -- 1768
+function setSessionStateForTaskEvent(sessionId, taskId, status, currentTaskStatus) -- 1772
+	if taskId == nil or taskId <= 0 then -- 1772
+		setSessionState(sessionId, status, taskId, currentTaskStatus) -- 1774
+		return -- 1775
+	end -- 1775
+	local row = getSessionRow(sessionId) -- 1777
+	if not row then -- 1777
+		return -- 1778
+	end -- 1778
+	local session = rowToSession(row) -- 1779
+	if session.currentTaskId ~= taskId then -- 1779
+		Log( -- 1781
+			"Info", -- 1781
+			(((("[AgentSession] ignore stale task event session=" .. tostring(sessionId)) .. " eventTask=") .. tostring(taskId)) .. " currentTask=") .. tostring(session.currentTaskId) -- 1781
+		) -- 1781
+		return -- 1782
+	end -- 1782
+	setSessionState(sessionId, status, taskId, currentTaskStatus) -- 1784
+end -- 1784
+function insertMessage(sessionId, role, content, taskId, displayContent) -- 1787
+	local t = now() -- 1788
+	DB:exec( -- 1789
+		("INSERT INTO " .. TABLE_MESSAGE) .. "(session_id, task_id, role, content, display_content, created_at, updated_at)\n\t\tVALUES(?, ?, ?, ?, ?, ?, ?)", -- 1789
+		{ -- 1792
+			sessionId, -- 1793
+			taskId or 0, -- 1794
+			role, -- 1795
+			sanitizeUTF8(content), -- 1796
+			displayContent and sanitizeUTF8(displayContent) or "", -- 1797
+			t, -- 1798
+			t -- 1799
+		} -- 1799
+	) -- 1799
+	return getLastInsertRowId() -- 1802
+end -- 1802
+function updateMessage(messageId, content) -- 1805
+	DB:exec( -- 1806
+		("UPDATE " .. TABLE_MESSAGE) .. " SET content = ?, updated_at = ? WHERE id = ?", -- 1806
+		{ -- 1808
+			sanitizeUTF8(content), -- 1808
+			now(), -- 1808
+			messageId -- 1808
+		} -- 1808
+	) -- 1808
+end -- 1808
+function updateUserMessageForTask(messageId, content, taskId) -- 1812
+	DB:exec( -- 1813
+		("UPDATE " .. TABLE_MESSAGE) .. "\n\t\tSET content = ?, task_id = ?, updated_at = ?\n\t\tWHERE id = ?", -- 1813
+		{ -- 1817
+			sanitizeUTF8(content), -- 1817
+			taskId, -- 1817
+			now(), -- 1817
+			messageId -- 1817
+		} -- 1817
+	) -- 1817
+end -- 1817
+function removeContinuableTaskSummary(session) -- 1877
+	local taskId = session.currentTaskId -- 1878
+	if taskId == nil then -- 1878
+		return -- 1879
+	end -- 1879
+	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. " WHERE session_id = ? AND task_id = ? AND role = ?", {session.id, taskId, "assistant"}) -- 1880
+end -- 1880
+function upsertAssistantMessage(sessionId, taskId, content) -- 1892
+	local row = queryOne(("SELECT id FROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND task_id = ? AND role = ?\n\t\tORDER BY id DESC LIMIT 1", {sessionId, taskId, "assistant"}) -- 1893
+	if row and type(row[1]) == "number" then -- 1893
+		updateMessage(row[1], content) -- 1900
+		return row[1] -- 1901
+	end -- 1901
+	return insertMessage(sessionId, "assistant", content, taskId) -- 1903
+end -- 1903
+function upsertStep(sessionId, taskId, step, tool, patch) -- 1906
+	local row = queryOne(("SELECT id FROM " .. TABLE_STEP) .. " WHERE session_id = ? AND task_id = ? AND step = ?", {sessionId, taskId, step}) -- 1916
+	local reason = sanitizeUTF8(patch.reason or "") -- 1920
+	local reasoningContent = sanitizeUTF8(patch.reasoningContent or "") -- 1921
+	local paramsJson = patch.params and encodeJson(patch.params) or "" -- 1922
+	local resultJson = patch.result and encodeJson(patch.result) or "" -- 1923
+	local filesJson = patch.files and encodeJson(patch.files) or "" -- 1924
+	local statusPatch = patch.status or "" -- 1925
+	local status = patch.status or "PENDING" -- 1926
+	if not row then -- 1926
+		local t = now() -- 1928
+		DB:exec(("INSERT INTO " .. TABLE_STEP) .. "(session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at)\n\t\t\tVALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", { -- 1929
+			sessionId, -- 1933
+			taskId, -- 1934
+			step, -- 1935
+			tool, -- 1936
+			status, -- 1937
+			reason, -- 1938
+			reasoningContent, -- 1939
+			paramsJson, -- 1940
+			resultJson, -- 1941
+			patch.checkpointId or 0, -- 1942
+			patch.checkpointSeq or 0, -- 1943
+			filesJson, -- 1944
+			t, -- 1945
+			t -- 1946
+		}) -- 1946
+		return -- 1949
+	end -- 1949
+	DB:exec( -- 1951
+		("UPDATE " .. TABLE_STEP) .. "\n\t\tSET tool = ?, status = CASE WHEN ? = '' THEN status ELSE ? END,\n\t\t\treason = CASE WHEN ? = '' THEN reason ELSE ? END,\n\t\t\treasoning_content = CASE WHEN ? = '' THEN reasoning_content ELSE ? END,\n\t\t\tparams_json = CASE WHEN ? = '' THEN params_json ELSE ? END,\n\t\t\tresult_json = CASE WHEN ? = '' THEN result_json ELSE ? END,\n\t\t\tcheckpoint_id = CASE WHEN ? > 0 THEN ? ELSE checkpoint_id END,\n\t\t\tcheckpoint_seq = CASE WHEN ? > 0 THEN ? ELSE checkpoint_seq END,\n\t\t\tfiles_json = CASE WHEN ? = '' THEN files_json ELSE ? END,\n\t\t\tupdated_at = ?\n\t\tWHERE id = ?", -- 1951
+		{ -- 1963
+			tool, -- 1964
+			statusPatch, -- 1965
+			status, -- 1966
 			reason, -- 1967
-			reasoningContent, -- 1968
+			reason, -- 1968
 			reasoningContent, -- 1969
-			paramsJson, -- 1970
+			reasoningContent, -- 1970
 			paramsJson, -- 1971
-			resultJson, -- 1972
+			paramsJson, -- 1972
 			resultJson, -- 1973
-			patch.checkpointId or 0, -- 1974
+			resultJson, -- 1974
 			patch.checkpointId or 0, -- 1975
-			patch.checkpointSeq or 0, -- 1976
+			patch.checkpointId or 0, -- 1976
 			patch.checkpointSeq or 0, -- 1977
-			filesJson, -- 1978
+			patch.checkpointSeq or 0, -- 1978
 			filesJson, -- 1979
-			now(), -- 1980
-			row[1] -- 1981
-		} -- 1981
-	) -- 1981
-end -- 1981
-function getNextStepNumber(sessionId, taskId) -- 1986
-	local row = queryOne(("SELECT MAX(step) FROM " .. TABLE_STEP) .. " WHERE session_id = ? AND task_id = ?", {sessionId, taskId}) -- 1987
-	local current = row and type(row[1]) == "number" and row[1] or 0 -- 1991
-	return math.max(0, current) + 1 -- 1992
-end -- 1992
-function appendHandoffSystemStep(sessionId, ownerTaskId, targetTaskId, reason, result, params) -- 2033
-	local step = getNextStepNumber(sessionId, ownerTaskId) -- 2041
-	local t = now() -- 2042
-	local sqls = { -- 2043
-		{ -- 2044
-			("INSERT INTO " .. TABLE_STEP) .. "(session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at)\n\t\t\tVALUES(?, ?, ?, ?, ?, ?, '', ?, ?, 0, 0, '', ?, ?)", -- 2044
-			{{ -- 2047
-				sessionId, -- 2048
-				ownerTaskId, -- 2049
-				step, -- 2050
-				"sub_agent_handoff", -- 2051
-				"DONE", -- 2052
-				sanitizeUTF8(reason), -- 2053
-				encodeJson(params), -- 2054
-				encodeJson(result), -- 2055
-				t, -- 2056
-				t -- 2057
-			}} -- 2057
-		}, -- 2057
-		{("INSERT OR IGNORE INTO " .. TABLE_TASK_REFERENCE) .. "(owner_task_id, target_task_id, kind, created_at)\n\t\t\tVALUES(?, ?, 'sub_agent_handoff', ?)", {{ownerTaskId, targetTaskId, t}}} -- 2060
-	} -- 2060
-	if not DB:transaction(sqls) then -- 2060
-		return nil -- 2066
-	end -- 2066
-	return getStepItem(sessionId, ownerTaskId, step) -- 2067
-end -- 2067
-function finalizeTaskSteps(sessionId, taskId, finalSteps, finalStatus) -- 2070
-	if taskId <= 0 then -- 2070
-		return -- 2071
-	end -- 2071
-	if finalSteps ~= nil and finalSteps >= 0 then -- 2071
-		DB:exec(("DELETE FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND task_id = ? AND step > ?", {sessionId, taskId, finalSteps}) -- 2073
-	end -- 2073
-	if not finalStatus then -- 2073
-		return -- 2079
-	end -- 2079
-	if finalSteps ~= nil and finalSteps >= 0 then -- 2079
-		DB:exec( -- 2081
-			("UPDATE " .. TABLE_STEP) .. "\n\t\t\tSET status = ?, updated_at = ?\n\t\t\tWHERE session_id = ? AND task_id = ? AND step <= ? AND status IN ('PENDING', 'RUNNING')", -- 2081
-			{ -- 2085
-				finalStatus, -- 2085
-				now(), -- 2085
-				sessionId, -- 2085
-				taskId, -- 2085
-				finalSteps -- 2085
-			} -- 2085
-		) -- 2085
-		return -- 2087
-	end -- 2087
-	DB:exec( -- 2089
-		("UPDATE " .. TABLE_STEP) .. "\n\t\tSET status = ?, updated_at = ?\n\t\tWHERE session_id = ? AND task_id = ? AND status IN ('PENDING', 'RUNNING')", -- 2089
-		{ -- 2093
-			finalStatus, -- 2093
-			now(), -- 2093
-			sessionId, -- 2093
-			taskId -- 2093
-		} -- 2093
-	) -- 2093
-end -- 2093
-function emitAgentSessionPatch(sessionId, patch) -- 2120
-	local text = safeJsonEncode(__TS__ObjectAssign({name = "AgentSessionPatch", sessionId = sessionId}, patch)) -- 2121
-	if not text then -- 2121
-		return -- 2126
-	end -- 2126
-	local failed = publishSessionPatch(sessionId, text) -- 2127
-	if failed > 0 then -- 2127
-		Log( -- 2128
-			"Warn", -- 2128
-			("[AgentSession] " .. tostring(failed)) .. " patch subscribers failed" -- 2128
-		) -- 2128
-	end -- 2128
-	if HttpServer ~= nil and HttpServer.wsConnectionCount > 0 then -- 2128
-		emit("AppWS", "Send", text) -- 2129
+			filesJson, -- 1980
+			now(), -- 1981
+			row[1] -- 1982
+		} -- 1982
+	) -- 1982
+end -- 1982
+function getNextStepNumber(sessionId, taskId) -- 1987
+	local row = queryOne(("SELECT MAX(step) FROM " .. TABLE_STEP) .. " WHERE session_id = ? AND task_id = ?", {sessionId, taskId}) -- 1988
+	local current = row and type(row[1]) == "number" and row[1] or 0 -- 1992
+	return math.max(0, current) + 1 -- 1993
+end -- 1993
+function appendHandoffSystemStep(sessionId, ownerTaskId, targetTaskId, reason, result, params) -- 2034
+	local step = getNextStepNumber(sessionId, ownerTaskId) -- 2042
+	local t = now() -- 2043
+	local sqls = { -- 2044
+		{ -- 2045
+			("INSERT INTO " .. TABLE_STEP) .. "(session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at)\n\t\t\tVALUES(?, ?, ?, ?, ?, ?, '', ?, ?, 0, 0, '', ?, ?)", -- 2045
+			{{ -- 2048
+				sessionId, -- 2049
+				ownerTaskId, -- 2050
+				step, -- 2051
+				"sub_agent_handoff", -- 2052
+				"DONE", -- 2053
+				sanitizeUTF8(reason), -- 2054
+				encodeJson(params), -- 2055
+				encodeJson(result), -- 2056
+				t, -- 2057
+				t -- 2058
+			}} -- 2058
+		}, -- 2058
+		{("INSERT OR IGNORE INTO " .. TABLE_TASK_REFERENCE) .. "(owner_task_id, target_task_id, kind, created_at)\n\t\t\tVALUES(?, ?, 'sub_agent_handoff', ?)", {{ownerTaskId, targetTaskId, t}}} -- 2061
+	} -- 2061
+	if not DB:transaction(sqls) then -- 2061
+		return nil -- 2067
+	end -- 2067
+	return getStepItem(sessionId, ownerTaskId, step) -- 2068
+end -- 2068
+function finalizeTaskSteps(sessionId, taskId, finalSteps, finalStatus) -- 2071
+	if taskId <= 0 then -- 2071
+		return -- 2072
+	end -- 2072
+	if finalSteps ~= nil and finalSteps >= 0 then -- 2072
+		DB:exec(("DELETE FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND task_id = ? AND step > ?", {sessionId, taskId, finalSteps}) -- 2074
+	end -- 2074
+	if not finalStatus then -- 2074
+		return -- 2080
+	end -- 2080
+	if finalSteps ~= nil and finalSteps >= 0 then -- 2080
+		DB:exec( -- 2082
+			("UPDATE " .. TABLE_STEP) .. "\n\t\t\tSET status = ?, updated_at = ?\n\t\t\tWHERE session_id = ? AND task_id = ? AND step <= ? AND status IN ('PENDING', 'RUNNING')", -- 2082
+			{ -- 2086
+				finalStatus, -- 2086
+				now(), -- 2086
+				sessionId, -- 2086
+				taskId, -- 2086
+				finalSteps -- 2086
+			} -- 2086
+		) -- 2086
+		return -- 2088
+	end -- 2088
+	DB:exec( -- 2090
+		("UPDATE " .. TABLE_STEP) .. "\n\t\tSET status = ?, updated_at = ?\n\t\tWHERE session_id = ? AND task_id = ? AND status IN ('PENDING', 'RUNNING')", -- 2090
+		{ -- 2094
+			finalStatus, -- 2094
+			now(), -- 2094
+			sessionId, -- 2094
+			taskId -- 2094
+		} -- 2094
+	) -- 2094
+end -- 2094
+function emitAgentSessionPatch(sessionId, patch) -- 2121
+	local text = safeJsonEncode(__TS__ObjectAssign({name = "AgentSessionPatch", sessionId = sessionId}, patch)) -- 2122
+	if not text then -- 2122
+		return -- 2127
+	end -- 2127
+	local failed = publishSessionPatch(sessionId, text) -- 2128
+	if failed > 0 then -- 2128
+		Log( -- 2129
+			"Warn", -- 2129
+			("[AgentSession] " .. tostring(failed)) .. " patch subscribers failed" -- 2129
+		) -- 2129
 	end -- 2129
-end -- 2129
-function emitSessionDeletedPatch(sessionId, rootSessionId, projectRoot) -- 2132
-	emitAgentSessionPatch( -- 2133
-		sessionId, -- 2133
-		{ -- 2133
-			sessionDeleted = true, -- 2134
-			relatedSessions = listRelatedSessions(rootSessionId) -- 2135
-		} -- 2135
-	) -- 2135
-	local rootSession = getSessionItem(rootSessionId) -- 2137
-	if rootSession then -- 2137
-		emitAgentSessionPatch( -- 2139
-			rootSessionId, -- 2139
-			{ -- 2139
-				session = rootSession, -- 2140
-				relatedSessions = listRelatedSessions(rootSessionId) -- 2141
-			} -- 2141
-		) -- 2141
-	end -- 2141
-end -- 2141
-function flushPendingSubAgentHandoffs(rootSession) -- 2146
-	if rootSession.kind ~= "main" then -- 2146
-		return -- 2147
-	end -- 2147
-	if rootSession.currentTaskStatus == "RUNNING" then -- 2147
-		return -- 2149
-	end -- 2149
-	local items = __TS__ArrayFilter( -- 2151
-		handoffs:list(rootSession.projectRoot, rootSession.memoryScope), -- 2151
-		function(____, item) return not handoffs:timelinePublished(rootSession, item) end -- 2152
-	) -- 2152
-	if #items == 0 then -- 2152
-		return -- 2153
-	end -- 2153
-	local ____temp_120 -- 2154
-	if rootSession.currentTaskStatus == "DONE" then -- 2154
-		____temp_120 = rootSession.currentTaskId -- 2154
-	else -- 2154
-		____temp_120 = nil -- 2154
+	if HttpServer ~= nil and HttpServer.wsConnectionCount > 0 then -- 2129
+		emit("AppWS", "Send", text) -- 2130
+	end -- 2130
+end -- 2130
+function emitSessionDeletedPatch(sessionId, rootSessionId, projectRoot) -- 2133
+	emitAgentSessionPatch( -- 2134
+		sessionId, -- 2134
+		{ -- 2134
+			sessionDeleted = true, -- 2135
+			relatedSessions = listRelatedSessions(rootSessionId) -- 2136
+		} -- 2136
+	) -- 2136
+	local rootSession = getSessionItem(rootSessionId) -- 2138
+	if rootSession then -- 2138
+		emitAgentSessionPatch( -- 2140
+			rootSessionId, -- 2140
+			{ -- 2140
+				session = rootSession, -- 2141
+				relatedSessions = listRelatedSessions(rootSessionId) -- 2142
+			} -- 2142
+		) -- 2142
+	end -- 2142
+end -- 2142
+function flushPendingSubAgentHandoffs(rootSession) -- 2147
+	if rootSession.kind ~= "main" then -- 2147
+		return -- 2148
+	end -- 2148
+	if rootSession.currentTaskStatus == "RUNNING" then -- 2148
+		return -- 2150
+	end -- 2150
+	local items = __TS__ArrayFilter( -- 2152
+		handoffs:list(rootSession.projectRoot, rootSession.memoryScope), -- 2152
+		function(____, item) return not handoffs:timelinePublished(rootSession, item) end -- 2153
+	) -- 2153
+	if #items == 0 then -- 2153
+		return -- 2154
 	end -- 2154
-	local handoffTaskId = ____temp_120 -- 2154
-	if handoffTaskId == nil then -- 2154
-		local taskRes = Tools.createTask( -- 2156
-			("[sub_agent_handoff] " .. tostring(#items)) .. " item(s)", -- 2156
-			"code" -- 2156
-		) -- 2156
-		if not taskRes.success then -- 2156
-			Log( -- 2158
-				"Warn", -- 2158
-				(("[AgentSession] failed to create sub-agent handoff task for root=" .. tostring(rootSession.id)) .. ": ") .. taskRes.message -- 2158
-			) -- 2158
-			return -- 2159
-		end -- 2159
-		handoffTaskId = taskRes.taskId -- 2161
-		Tools.setTaskStatus(handoffTaskId, "DONE") -- 2162
-		if rootSession.currentTaskId == nil then -- 2162
-			setSessionState(rootSession.id, "DONE", handoffTaskId, "DONE") -- 2164
-			emitAgentSessionPatch( -- 2165
-				rootSession.id, -- 2165
-				{session = getSessionItem(rootSession.id)} -- 2165
-			) -- 2165
-		end -- 2165
-	end -- 2165
-	do -- 2165
-		local i = 0 -- 2168
-		while i < #items do -- 2168
-			local item = items[i + 1] -- 2169
-			local step = appendHandoffSystemStep( -- 2170
-				rootSession.id, -- 2171
-				handoffTaskId, -- 2172
-				item.sourceTaskId, -- 2173
-				item.message, -- 2174
-				{ -- 2175
-					sourceSessionId = item.sourceSessionId, -- 2176
-					sourceTitle = item.sourceTitle, -- 2177
-					sourceTaskId = item.sourceTaskId, -- 2178
-					success = item.success == true, -- 2179
-					status = item.status, -- 2180
-					summary = item.message, -- 2181
-					resultFilePath = item.resultFilePath or "", -- 2182
-					artifactDir = item.artifactDir or "", -- 2183
-					finishedAt = item.finishedAt or "", -- 2184
-					changeSet = item.changeSet, -- 2185
-					handoffEvidence = item.handoffEvidence, -- 2186
-					memoryEntry = item.memoryEntry, -- 2187
-					completion = item.completion -- 2188
-				}, -- 2188
-				{ -- 2190
-					sourceSessionId = item.sourceSessionId, -- 2191
-					sourceTitle = item.sourceTitle, -- 2192
-					sourceTaskId = item.sourceTaskId, -- 2193
-					prompt = item.prompt, -- 2194
-					goal = item.goal ~= "" and item.goal or item.sourceTitle, -- 2195
-					expectedOutput = item.expectedOutput or "", -- 2196
-					filesHint = item.filesHint or ({}), -- 2197
-					resultFilePath = item.resultFilePath or "", -- 2198
-					artifactDir = item.artifactDir or "", -- 2199
-					changeSet = item.changeSet, -- 2200
-					handoffEvidence = item.handoffEvidence, -- 2201
-					memoryEntry = item.memoryEntry, -- 2202
-					completion = item.completion -- 2203
-				} -- 2203
-			) -- 2203
-			if step then -- 2203
-				emitAgentSessionPatch(rootSession.id, {step = step}) -- 2207
-				if not handoffs:mark(rootSession, item.id, "timeline") then -- 2207
-					Log("Warn", "[AgentSession] failed to acknowledge sub-agent handoff timeline id=" .. item.id) -- 2209
-				end -- 2209
-			else -- 2209
-				Log( -- 2212
-					"Warn", -- 2212
-					(("[AgentSession] failed to persist sub-agent handoff reference owner=" .. tostring(handoffTaskId)) .. " target=") .. tostring(item.sourceTaskId) -- 2212
-				) -- 2212
-			end -- 2212
-			i = i + 1 -- 2168
-		end -- 2168
-	end -- 2168
-end -- 2168
-function applyEvent(sessionId, event) -- 2225
-	if not getSessionItem(sessionId) then -- 2225
-		streamUpdates:clear(sessionId) -- 2227
-		if (event.type == "task_finished" or event.type == "task_waiting_for_user") and event.taskId ~= nil then -- 2227
-			__TS__Delete(activeStopTokens, event.taskId) -- 2229
-			__TS__Delete(finalizingSubSessionTaskIds, event.taskId) -- 2230
-		end -- 2230
-		return -- 2232
-	end -- 2232
-	repeat -- 2232
-		local ____switch419 = event.type -- 2232
-		local metrics, startedSession -- 2232
-		local ____cond419 = ____switch419 == "task_started" -- 2232
-		if ____cond419 then -- 2232
-			streamUpdates:clear(sessionId) -- 2236
-			setSessionStateForTaskEvent(sessionId, event.taskId, "RUNNING", "RUNNING") -- 2237
-			local ____event_resumed_123 -- 2238
-			if event.resumed then -- 2238
-				local ____opt_121 = getSessionItem(sessionId) -- 2238
-				____event_resumed_123 = ____opt_121 and ____opt_121.metrics -- 2239
-			else -- 2239
-				____event_resumed_123 = clearSessionTokenUsage(sessionId) -- 2240
-			end -- 2240
-			metrics = ____event_resumed_123 -- 2238
-			startedSession = getSessionItem(sessionId) -- 2241
-			emitAgentSessionPatch( -- 2242
-				sessionId, -- 2242
-				{ -- 2242
-					session = startedSession, -- 2243
-					metrics = metrics, -- 2244
-					hasActivePlan = startedSession ~= nil and Content:exist(Path(startedSession.projectRoot, AgentRuntimePolicy.AGENT_PLAN_FILE)) and Content:exist(Path(startedSession.projectRoot, AgentRuntimePolicy.AGENT_PROGRESS_FILE)) -- 2245
-				} -- 2245
-			) -- 2245
-			break -- 2249
-		end -- 2249
-		____cond419 = ____cond419 or ____switch419 == "decision_made" -- 2249
-		if ____cond419 then -- 2249
-			upsertStep( -- 2251
-				sessionId, -- 2251
-				event.taskId, -- 2251
-				event.step, -- 2251
-				event.tool, -- 2251
-				{status = "PENDING", reason = event.reason, reasoningContent = event.reasoningContent, params = event.tool == "ask_user" and ({storage = PENDING_QUESTIONNAIRE_FILE}) or event.params} -- 2251
-			) -- 2251
-			emitAgentSessionPatch( -- 2259
-				sessionId, -- 2259
-				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2259
-			) -- 2259
-			break -- 2262
-		end -- 2262
-		____cond419 = ____cond419 or ____switch419 == "tool_started" -- 2262
-		if ____cond419 then -- 2262
-			upsertStep( -- 2264
-				sessionId, -- 2264
-				event.taskId, -- 2264
-				event.step, -- 2264
-				event.tool, -- 2264
-				{status = "RUNNING"} -- 2264
-			) -- 2264
-			emitAgentSessionPatch( -- 2267
-				sessionId, -- 2267
-				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2267
-			) -- 2267
-			break -- 2270
-		end -- 2270
-		____cond419 = ____cond419 or ____switch419 == "tool_finished" -- 2270
-		if ____cond419 then -- 2270
-			do -- 2270
-				upsertStep( -- 2272
-					sessionId, -- 2272
-					event.taskId, -- 2272
-					event.step, -- 2272
-					event.tool, -- 2272
-					{status = event.execution.status, reason = event.reason, result = event.result} -- 2272
-				) -- 2272
-				emitAgentSessionPatch( -- 2280
-					sessionId, -- 2280
-					{step = getStepItem(sessionId, event.taskId, event.step)} -- 2280
-				) -- 2280
-				break -- 2283
-			end -- 2283
-		end -- 2283
-		____cond419 = ____cond419 or ____switch419 == "tool_progress" -- 2283
-		if ____cond419 then -- 2283
-			do -- 2283
-				local currentStep = getStepItem(sessionId, event.taskId, event.step) -- 2287
-				if currentStep and currentStep.status ~= "PENDING" and currentStep.status ~= "RUNNING" then -- 2287
-					break -- 2289
-				end -- 2289
-			end -- 2289
-			upsertStep( -- 2292
-				sessionId, -- 2292
-				event.taskId, -- 2292
-				event.step, -- 2292
-				event.tool, -- 2292
-				{status = "RUNNING", result = event.result} -- 2292
-			) -- 2292
-			emitAgentSessionPatch( -- 2296
-				sessionId, -- 2296
-				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2296
-			) -- 2296
-			break -- 2299
-		end -- 2299
-		____cond419 = ____cond419 or ____switch419 == "checkpoint_created" -- 2299
-		if ____cond419 then -- 2299
-			upsertStep( -- 2301
-				sessionId, -- 2301
-				event.taskId, -- 2301
-				event.step, -- 2301
-				event.tool, -- 2301
-				{checkpointId = event.checkpointId, checkpointSeq = event.checkpointSeq, files = event.files} -- 2301
-			) -- 2301
-			emitAgentSessionPatch( -- 2306
-				sessionId, -- 2306
-				{ -- 2306
-					step = getStepItem(sessionId, event.taskId, event.step), -- 2307
-					checkpoint = Tools.getCheckpoint(event.checkpointId) -- 2308
-				} -- 2308
-			) -- 2308
-			break -- 2310
-		end -- 2310
-		____cond419 = ____cond419 or ____switch419 == "memory_compression_started" -- 2310
-		if ____cond419 then -- 2310
-			upsertStep( -- 2312
-				sessionId, -- 2312
-				event.taskId, -- 2312
-				event.step, -- 2312
-				event.tool, -- 2312
-				{status = "RUNNING", reason = event.reason, params = event.params} -- 2312
-			) -- 2312
-			emitAgentSessionPatch( -- 2317
-				sessionId, -- 2317
-				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2317
-			) -- 2317
-			break -- 2320
-		end -- 2320
-		____cond419 = ____cond419 or ____switch419 == "memory_compression_finished" -- 2320
-		if ____cond419 then -- 2320
-			upsertStep( -- 2322
-				sessionId, -- 2322
-				event.taskId, -- 2322
-				event.step, -- 2322
-				event.tool, -- 2322
-				{status = event.result.success == true and "DONE" or "FAILED", reason = event.reason, result = event.result} -- 2322
-			) -- 2322
-			emitAgentSessionPatch( -- 2327
-				sessionId, -- 2327
-				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2327
-			) -- 2327
-			break -- 2330
-		end -- 2330
-		____cond419 = ____cond419 or ____switch419 == "metrics_updated" -- 2330
-		if ____cond419 then -- 2330
-			do -- 2330
-				local metrics = updateSessionMetrics(sessionId, event.metrics) -- 2332
-				emitAgentSessionPatch(sessionId, {metrics = metrics}) -- 2333
-				break -- 2336
-			end -- 2336
-		end -- 2336
-		____cond419 = ____cond419 or ____switch419 == "assistant_message_updated" -- 2336
-		if ____cond419 then -- 2336
-			do -- 2336
-				local session = getSessionItem(sessionId) -- 2339
-				if (session and session.currentTaskId) ~= event.taskId then -- 2339
-					streamUpdates:clear(sessionId, event.taskId) -- 2341
-					break -- 2341
-				end -- 2341
-				streamUpdates:update( -- 2343
-					sessionId, -- 2343
-					event.taskId, -- 2343
-					event.step, -- 2343
-					event, -- 2343
-					App.runningTime -- 2343
-				) -- 2343
-				scheduleStreamFlush() -- 2344
-				break -- 2345
-			end -- 2345
-		end -- 2345
-		____cond419 = ____cond419 or ____switch419 == "assistant_message_finished" -- 2345
-		if ____cond419 then -- 2345
-			do -- 2345
-				local ____opt_126 = getSessionItem(sessionId) -- 2345
-				if (____opt_126 and ____opt_126.currentTaskId) ~= event.taskId then -- 2345
-					streamUpdates:clear(sessionId, event.taskId) -- 2349
-					break -- 2349
-				end -- 2349
-				streamUpdates:finish(sessionId, event.taskId, event.step) -- 2351
-				upsertStep( -- 2352
-					sessionId, -- 2352
-					event.taskId, -- 2352
-					event.step, -- 2352
-					"message", -- 2352
-					{status = "DONE", reason = event.content, reasoningContent = event.reasoningContent, result = event.result} -- 2352
-				) -- 2352
-				emitAgentSessionPatch( -- 2358
-					sessionId, -- 2358
-					{step = getStepItem(sessionId, event.taskId, event.step)} -- 2358
-				) -- 2358
-				break -- 2361
-			end -- 2361
-		end -- 2361
-		____cond419 = ____cond419 or ____switch419 == "task_waiting_for_user" -- 2361
-		if ____cond419 then -- 2361
-			do -- 2361
-				local ____opt_128 = getSessionItem(sessionId) -- 2361
-				if (____opt_128 and ____opt_128.currentTaskId) ~= event.taskId then -- 2361
-					streamUpdates:clear(sessionId, event.taskId) -- 2365
-					break -- 2365
-				end -- 2365
-				streamUpdates:clear(sessionId, event.taskId, App.runningTime) -- 2367
-				setSessionStateForTaskEvent(sessionId, event.taskId, "WAITING_USER", "WAITING_USER") -- 2368
-				__TS__Delete(activeStopTokens, event.taskId) -- 2369
-				emitAgentSessionPatch( -- 2370
-					sessionId, -- 2370
-					{ -- 2370
-						session = getSessionItem(sessionId), -- 2371
-						pendingQuestionnaire = getPendingQuestionnaire(sessionId) -- 2372
-					} -- 2372
-				) -- 2372
-				break -- 2374
-			end -- 2374
-		end -- 2374
-		____cond419 = ____cond419 or ____switch419 == "task_finished" -- 2374
-		if ____cond419 then -- 2374
-			do -- 2374
-				local session = getSessionItem(sessionId) -- 2377
-				if session and event.taskId ~= nil and session.currentTaskId ~= event.taskId then -- 2377
-					__TS__Delete(activeStopTokens, event.taskId) -- 2379
-					streamUpdates:clear(sessionId, event.taskId) -- 2380
-					Log( -- 2381
-						"Info", -- 2381
-						(((("[AgentSession] ignore stale task finish session=" .. tostring(sessionId)) .. " eventTask=") .. tostring(event.taskId)) .. " currentTask=") .. tostring(session.currentTaskId) -- 2381
-					) -- 2381
-					break -- 2382
-				end -- 2382
-				streamUpdates:clear(sessionId, event.taskId, App.runningTime) -- 2384
-				local ____opt_130 = activeStopTokens[event.taskId or -1] -- 2384
-				local stopped = (____opt_130 and ____opt_130.stopped) == true or session ~= nil and session.currentTaskId == event.taskId and session.currentTaskStatus == "STOPPED" -- 2385
-				local finalStatus = event.success and "DONE" or (stopped and "STOPPED" or "FAILED") -- 2387
-				local isSubSession = (session and session.kind) == "sub" -- 2390
-				local sessionStatus = isSubSession and "RUNNING" or finalStatus -- 2391
-				if isSubSession and event.taskId ~= nil then -- 2391
-					finalizingSubSessionTaskIds[event.taskId] = true -- 2393
-				end -- 2393
-				setSessionStateForTaskEvent(sessionId, event.taskId, sessionStatus, sessionStatus) -- 2395
-				if event.taskId ~= nil then -- 2395
-					local removedStepIds = deleteMessageSteps(sessionId, event.taskId) -- 2397
-					local ____finalizeTaskSteps_136 = finalizeTaskSteps -- 2398
-					local ____array_135 = __TS__SparseArrayNew( -- 2398
-						sessionId, -- 2399
-						event.taskId, -- 2400
-						type(event.steps) == "number" and math.max( -- 2401
-							0, -- 2401
-							math.floor(event.steps) -- 2401
-						) or nil -- 2401
-					) -- 2401
-					local ____event_success_134 -- 2402
-					if event.success then -- 2402
-						____event_success_134 = nil -- 2402
-					else -- 2402
-						____event_success_134 = stopped and "STOPPED" or "FAILED" -- 2402
-					end -- 2402
-					__TS__SparseArrayPush(____array_135, ____event_success_134) -- 2402
-					____finalizeTaskSteps_136(__TS__SparseArraySpread(____array_135)) -- 2398
-					local messageId = upsertAssistantMessage(sessionId, event.taskId, event.message) -- 2404
-					if not isSubSession then -- 2404
-						__TS__Delete(activeStopTokens, event.taskId) -- 2406
-					end -- 2406
-					emitAgentSessionPatch( -- 2408
-						sessionId, -- 2408
-						{ -- 2408
-							session = getSessionItem(sessionId), -- 2409
-							message = getMessageItem(messageId), -- 2410
-							removedStepIds = removedStepIds -- 2411
-						} -- 2411
-					) -- 2411
-				end -- 2411
-				local updatedSession = getSessionItem(sessionId) -- 2414
-				if (updatedSession and updatedSession.kind) == "main" then -- 2414
-					flushPendingSubAgentHandoffs(updatedSession) -- 2416
-				end -- 2416
-				break -- 2418
-			end -- 2418
-		end -- 2418
-	until true -- 2418
-end -- 2418
-function ____exports.createSession(projectRoot, title) -- 2423
-	if title == nil then -- 2423
-		title = "" -- 2423
-	end -- 2423
-	local storage = requireAgentStorage() -- 2424
-	if not storage.success then -- 2424
-		return storage -- 2425
+	local ____temp_120 -- 2155
+	if rootSession.currentTaskStatus == "DONE" then -- 2155
+		____temp_120 = rootSession.currentTaskId -- 2155
+	else -- 2155
+		____temp_120 = nil -- 2155
+	end -- 2155
+	local handoffTaskId = ____temp_120 -- 2155
+	if handoffTaskId == nil then -- 2155
+		local taskRes = Tools.createTask( -- 2157
+			("[sub_agent_handoff] " .. tostring(#items)) .. " item(s)", -- 2157
+			"code" -- 2157
+		) -- 2157
+		if not taskRes.success then -- 2157
+			Log( -- 2159
+				"Warn", -- 2159
+				(("[AgentSession] failed to create sub-agent handoff task for root=" .. tostring(rootSession.id)) .. ": ") .. taskRes.message -- 2159
+			) -- 2159
+			return -- 2160
+		end -- 2160
+		handoffTaskId = taskRes.taskId -- 2162
+		Tools.setTaskStatus(handoffTaskId, "DONE") -- 2163
+		if rootSession.currentTaskId == nil then -- 2163
+			setSessionState(rootSession.id, "DONE", handoffTaskId, "DONE") -- 2165
+			emitAgentSessionPatch( -- 2166
+				rootSession.id, -- 2166
+				{session = getSessionItem(rootSession.id)} -- 2166
+			) -- 2166
+		end -- 2166
+	end -- 2166
+	do -- 2166
+		local i = 0 -- 2169
+		while i < #items do -- 2169
+			local item = items[i + 1] -- 2170
+			local step = appendHandoffSystemStep( -- 2171
+				rootSession.id, -- 2172
+				handoffTaskId, -- 2173
+				item.sourceTaskId, -- 2174
+				item.message, -- 2175
+				{ -- 2176
+					sourceSessionId = item.sourceSessionId, -- 2177
+					sourceTitle = item.sourceTitle, -- 2178
+					sourceTaskId = item.sourceTaskId, -- 2179
+					success = item.success == true, -- 2180
+					status = item.status, -- 2181
+					summary = item.message, -- 2182
+					resultFilePath = item.resultFilePath or "", -- 2183
+					artifactDir = item.artifactDir or "", -- 2184
+					finishedAt = item.finishedAt or "", -- 2185
+					changeSet = item.changeSet, -- 2186
+					handoffEvidence = item.handoffEvidence, -- 2187
+					memoryEntry = item.memoryEntry, -- 2188
+					completion = item.completion -- 2189
+				}, -- 2189
+				{ -- 2191
+					sourceSessionId = item.sourceSessionId, -- 2192
+					sourceTitle = item.sourceTitle, -- 2193
+					sourceTaskId = item.sourceTaskId, -- 2194
+					prompt = item.prompt, -- 2195
+					goal = item.goal ~= "" and item.goal or item.sourceTitle, -- 2196
+					expectedOutput = item.expectedOutput or "", -- 2197
+					filesHint = item.filesHint or ({}), -- 2198
+					resultFilePath = item.resultFilePath or "", -- 2199
+					artifactDir = item.artifactDir or "", -- 2200
+					changeSet = item.changeSet, -- 2201
+					handoffEvidence = item.handoffEvidence, -- 2202
+					memoryEntry = item.memoryEntry, -- 2203
+					completion = item.completion -- 2204
+				} -- 2204
+			) -- 2204
+			if step then -- 2204
+				emitAgentSessionPatch(rootSession.id, {step = step}) -- 2208
+				if not handoffs:mark(rootSession, item.id, "timeline") then -- 2208
+					Log("Warn", "[AgentSession] failed to acknowledge sub-agent handoff timeline id=" .. item.id) -- 2210
+				end -- 2210
+			else -- 2210
+				Log( -- 2213
+					"Warn", -- 2213
+					(("[AgentSession] failed to persist sub-agent handoff reference owner=" .. tostring(handoffTaskId)) .. " target=") .. tostring(item.sourceTaskId) -- 2213
+				) -- 2213
+			end -- 2213
+			i = i + 1 -- 2169
+		end -- 2169
+	end -- 2169
+end -- 2169
+function applyEvent(sessionId, event) -- 2226
+	if not getSessionItem(sessionId) then -- 2226
+		streamUpdates:clear(sessionId) -- 2228
+		if (event.type == "task_finished" or event.type == "task_waiting_for_user") and event.taskId ~= nil then -- 2228
+			__TS__Delete(activeStopTokens, event.taskId) -- 2230
+			__TS__Delete(finalizingSubSessionTaskIds, event.taskId) -- 2231
+		end -- 2231
+		return -- 2233
+	end -- 2233
+	repeat -- 2233
+		local ____switch419 = event.type -- 2233
+		local metrics, startedSession -- 2233
+		local ____cond419 = ____switch419 == "task_started" -- 2233
+		if ____cond419 then -- 2233
+			streamUpdates:clear(sessionId) -- 2237
+			setSessionStateForTaskEvent(sessionId, event.taskId, "RUNNING", "RUNNING") -- 2238
+			local ____event_resumed_123 -- 2239
+			if event.resumed then -- 2239
+				local ____opt_121 = getSessionItem(sessionId) -- 2239
+				____event_resumed_123 = ____opt_121 and ____opt_121.metrics -- 2240
+			else -- 2240
+				____event_resumed_123 = clearSessionTokenUsage(sessionId) -- 2241
+			end -- 2241
+			metrics = ____event_resumed_123 -- 2239
+			startedSession = getSessionItem(sessionId) -- 2242
+			emitAgentSessionPatch( -- 2243
+				sessionId, -- 2243
+				{ -- 2243
+					session = startedSession, -- 2244
+					metrics = metrics, -- 2245
+					hasActivePlan = startedSession ~= nil and Content:exist(Path( -- 2246
+						startedSession.projectRoot, -- 2247
+						AgentRuntimePolicy.getAgentPlanFile(startedSession.memoryScope) -- 2247
+					)) and Content:exist(Path( -- 2247
+						startedSession.projectRoot, -- 2248
+						AgentRuntimePolicy.getAgentProgressFile(startedSession.memoryScope) -- 2248
+					)) -- 2248
+				} -- 2248
+			) -- 2248
+			break -- 2250
+		end -- 2250
+		____cond419 = ____cond419 or ____switch419 == "decision_made" -- 2250
+		if ____cond419 then -- 2250
+			upsertStep( -- 2252
+				sessionId, -- 2252
+				event.taskId, -- 2252
+				event.step, -- 2252
+				event.tool, -- 2252
+				{status = "PENDING", reason = event.reason, reasoningContent = event.reasoningContent, params = event.tool == "ask_user" and ({storage = PENDING_QUESTIONNAIRE_FILE}) or event.params} -- 2252
+			) -- 2252
+			emitAgentSessionPatch( -- 2260
+				sessionId, -- 2260
+				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2260
+			) -- 2260
+			break -- 2263
+		end -- 2263
+		____cond419 = ____cond419 or ____switch419 == "tool_started" -- 2263
+		if ____cond419 then -- 2263
+			upsertStep( -- 2265
+				sessionId, -- 2265
+				event.taskId, -- 2265
+				event.step, -- 2265
+				event.tool, -- 2265
+				{status = "RUNNING"} -- 2265
+			) -- 2265
+			emitAgentSessionPatch( -- 2268
+				sessionId, -- 2268
+				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2268
+			) -- 2268
+			break -- 2271
+		end -- 2271
+		____cond419 = ____cond419 or ____switch419 == "tool_finished" -- 2271
+		if ____cond419 then -- 2271
+			do -- 2271
+				upsertStep( -- 2273
+					sessionId, -- 2273
+					event.taskId, -- 2273
+					event.step, -- 2273
+					event.tool, -- 2273
+					{status = event.execution.status, reason = event.reason, result = event.result} -- 2273
+				) -- 2273
+				emitAgentSessionPatch( -- 2281
+					sessionId, -- 2281
+					{step = getStepItem(sessionId, event.taskId, event.step)} -- 2281
+				) -- 2281
+				break -- 2284
+			end -- 2284
+		end -- 2284
+		____cond419 = ____cond419 or ____switch419 == "tool_progress" -- 2284
+		if ____cond419 then -- 2284
+			do -- 2284
+				local currentStep = getStepItem(sessionId, event.taskId, event.step) -- 2288
+				if currentStep and currentStep.status ~= "PENDING" and currentStep.status ~= "RUNNING" then -- 2288
+					break -- 2290
+				end -- 2290
+			end -- 2290
+			upsertStep( -- 2293
+				sessionId, -- 2293
+				event.taskId, -- 2293
+				event.step, -- 2293
+				event.tool, -- 2293
+				{status = "RUNNING", result = event.result} -- 2293
+			) -- 2293
+			emitAgentSessionPatch( -- 2297
+				sessionId, -- 2297
+				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2297
+			) -- 2297
+			break -- 2300
+		end -- 2300
+		____cond419 = ____cond419 or ____switch419 == "checkpoint_created" -- 2300
+		if ____cond419 then -- 2300
+			upsertStep( -- 2302
+				sessionId, -- 2302
+				event.taskId, -- 2302
+				event.step, -- 2302
+				event.tool, -- 2302
+				{checkpointId = event.checkpointId, checkpointSeq = event.checkpointSeq, files = event.files} -- 2302
+			) -- 2302
+			emitAgentSessionPatch( -- 2307
+				sessionId, -- 2307
+				{ -- 2307
+					step = getStepItem(sessionId, event.taskId, event.step), -- 2308
+					checkpoint = Tools.getCheckpoint(event.checkpointId) -- 2309
+				} -- 2309
+			) -- 2309
+			break -- 2311
+		end -- 2311
+		____cond419 = ____cond419 or ____switch419 == "memory_compression_started" -- 2311
+		if ____cond419 then -- 2311
+			upsertStep( -- 2313
+				sessionId, -- 2313
+				event.taskId, -- 2313
+				event.step, -- 2313
+				event.tool, -- 2313
+				{status = "RUNNING", reason = event.reason, params = event.params} -- 2313
+			) -- 2313
+			emitAgentSessionPatch( -- 2318
+				sessionId, -- 2318
+				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2318
+			) -- 2318
+			break -- 2321
+		end -- 2321
+		____cond419 = ____cond419 or ____switch419 == "memory_compression_finished" -- 2321
+		if ____cond419 then -- 2321
+			upsertStep( -- 2323
+				sessionId, -- 2323
+				event.taskId, -- 2323
+				event.step, -- 2323
+				event.tool, -- 2323
+				{status = event.result.success == true and "DONE" or "FAILED", reason = event.reason, result = event.result} -- 2323
+			) -- 2323
+			emitAgentSessionPatch( -- 2328
+				sessionId, -- 2328
+				{step = getStepItem(sessionId, event.taskId, event.step)} -- 2328
+			) -- 2328
+			break -- 2331
+		end -- 2331
+		____cond419 = ____cond419 or ____switch419 == "metrics_updated" -- 2331
+		if ____cond419 then -- 2331
+			do -- 2331
+				local metrics = updateSessionMetrics(sessionId, event.metrics) -- 2333
+				emitAgentSessionPatch(sessionId, {metrics = metrics}) -- 2334
+				break -- 2337
+			end -- 2337
+		end -- 2337
+		____cond419 = ____cond419 or ____switch419 == "assistant_message_updated" -- 2337
+		if ____cond419 then -- 2337
+			do -- 2337
+				local session = getSessionItem(sessionId) -- 2340
+				if (session and session.currentTaskId) ~= event.taskId then -- 2340
+					streamUpdates:clear(sessionId, event.taskId) -- 2342
+					break -- 2342
+				end -- 2342
+				streamUpdates:update( -- 2344
+					sessionId, -- 2344
+					event.taskId, -- 2344
+					event.step, -- 2344
+					event, -- 2344
+					App.runningTime -- 2344
+				) -- 2344
+				scheduleStreamFlush() -- 2345
+				break -- 2346
+			end -- 2346
+		end -- 2346
+		____cond419 = ____cond419 or ____switch419 == "assistant_message_finished" -- 2346
+		if ____cond419 then -- 2346
+			do -- 2346
+				local ____opt_126 = getSessionItem(sessionId) -- 2346
+				if (____opt_126 and ____opt_126.currentTaskId) ~= event.taskId then -- 2346
+					streamUpdates:clear(sessionId, event.taskId) -- 2350
+					break -- 2350
+				end -- 2350
+				streamUpdates:finish(sessionId, event.taskId, event.step) -- 2352
+				upsertStep( -- 2353
+					sessionId, -- 2353
+					event.taskId, -- 2353
+					event.step, -- 2353
+					"message", -- 2353
+					{status = "DONE", reason = event.content, reasoningContent = event.reasoningContent, result = event.result} -- 2353
+				) -- 2353
+				emitAgentSessionPatch( -- 2359
+					sessionId, -- 2359
+					{step = getStepItem(sessionId, event.taskId, event.step)} -- 2359
+				) -- 2359
+				break -- 2362
+			end -- 2362
+		end -- 2362
+		____cond419 = ____cond419 or ____switch419 == "task_waiting_for_user" -- 2362
+		if ____cond419 then -- 2362
+			do -- 2362
+				local ____opt_128 = getSessionItem(sessionId) -- 2362
+				if (____opt_128 and ____opt_128.currentTaskId) ~= event.taskId then -- 2362
+					streamUpdates:clear(sessionId, event.taskId) -- 2366
+					break -- 2366
+				end -- 2366
+				streamUpdates:clear(sessionId, event.taskId, App.runningTime) -- 2368
+				setSessionStateForTaskEvent(sessionId, event.taskId, "WAITING_USER", "WAITING_USER") -- 2369
+				__TS__Delete(activeStopTokens, event.taskId) -- 2370
+				emitAgentSessionPatch( -- 2371
+					sessionId, -- 2371
+					{ -- 2371
+						session = getSessionItem(sessionId), -- 2372
+						pendingQuestionnaire = getPendingQuestionnaire(sessionId) -- 2373
+					} -- 2373
+				) -- 2373
+				break -- 2375
+			end -- 2375
+		end -- 2375
+		____cond419 = ____cond419 or ____switch419 == "task_finished" -- 2375
+		if ____cond419 then -- 2375
+			do -- 2375
+				local session = getSessionItem(sessionId) -- 2378
+				if session and event.taskId ~= nil and session.currentTaskId ~= event.taskId then -- 2378
+					__TS__Delete(activeStopTokens, event.taskId) -- 2380
+					streamUpdates:clear(sessionId, event.taskId) -- 2381
+					Log( -- 2382
+						"Info", -- 2382
+						(((("[AgentSession] ignore stale task finish session=" .. tostring(sessionId)) .. " eventTask=") .. tostring(event.taskId)) .. " currentTask=") .. tostring(session.currentTaskId) -- 2382
+					) -- 2382
+					break -- 2383
+				end -- 2383
+				streamUpdates:clear(sessionId, event.taskId, App.runningTime) -- 2385
+				local ____opt_130 = activeStopTokens[event.taskId or -1] -- 2385
+				local stopped = (____opt_130 and ____opt_130.stopped) == true or session ~= nil and session.currentTaskId == event.taskId and session.currentTaskStatus == "STOPPED" -- 2386
+				local finalStatus = event.success and "DONE" or (stopped and "STOPPED" or "FAILED") -- 2388
+				local isSubSession = (session and session.kind) == "sub" -- 2391
+				local sessionStatus = isSubSession and "RUNNING" or finalStatus -- 2392
+				if isSubSession and event.taskId ~= nil then -- 2392
+					finalizingSubSessionTaskIds[event.taskId] = true -- 2394
+				end -- 2394
+				setSessionStateForTaskEvent(sessionId, event.taskId, sessionStatus, sessionStatus) -- 2396
+				if event.taskId ~= nil then -- 2396
+					local removedStepIds = deleteMessageSteps(sessionId, event.taskId) -- 2398
+					local ____finalizeTaskSteps_136 = finalizeTaskSteps -- 2399
+					local ____array_135 = __TS__SparseArrayNew( -- 2399
+						sessionId, -- 2400
+						event.taskId, -- 2401
+						type(event.steps) == "number" and math.max( -- 2402
+							0, -- 2402
+							math.floor(event.steps) -- 2402
+						) or nil -- 2402
+					) -- 2402
+					local ____event_success_134 -- 2403
+					if event.success then -- 2403
+						____event_success_134 = nil -- 2403
+					else -- 2403
+						____event_success_134 = stopped and "STOPPED" or "FAILED" -- 2403
+					end -- 2403
+					__TS__SparseArrayPush(____array_135, ____event_success_134) -- 2403
+					____finalizeTaskSteps_136(__TS__SparseArraySpread(____array_135)) -- 2399
+					local messageId = upsertAssistantMessage(sessionId, event.taskId, event.message) -- 2405
+					if not isSubSession then -- 2405
+						__TS__Delete(activeStopTokens, event.taskId) -- 2407
+					end -- 2407
+					emitAgentSessionPatch( -- 2409
+						sessionId, -- 2409
+						{ -- 2409
+							session = getSessionItem(sessionId), -- 2410
+							message = getMessageItem(messageId), -- 2411
+							removedStepIds = removedStepIds -- 2412
+						} -- 2412
+					) -- 2412
+				end -- 2412
+				local updatedSession = getSessionItem(sessionId) -- 2415
+				if (updatedSession and updatedSession.kind) == "main" then -- 2415
+					flushPendingSubAgentHandoffs(updatedSession) -- 2417
+				end -- 2417
+				break -- 2419
+			end -- 2419
+		end -- 2419
+	until true -- 2419
+end -- 2419
+--- Opening restores the latest session; only an explicit new request creates another main.
+function ____exports.createSession(projectRoot, title, newSession) -- 2425
+	if title == nil then -- 2425
+		title = "" -- 2425
 	end -- 2425
-	if not isValidProjectRoot(projectRoot) then -- 2425
-		return {success = false, message = "invalid projectRoot"} -- 2427
+	if newSession == nil then -- 2425
+		newSession = false -- 2425
+	end -- 2425
+	local storage = requireAgentStorage() -- 2426
+	if not storage.success then -- 2426
+		return storage -- 2427
 	end -- 2427
-	local row = queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE project_root = ? AND kind = 'main'\n\t\tORDER BY updated_at DESC, id DESC\n\t\tLIMIT 1", {projectRoot}) -- 2429
-	if row then -- 2429
-		return { -- 2438
-			success = true, -- 2438
-			session = restorePendingQuestionnaireState(rowToSession(row)).session -- 2438
-		} -- 2438
-	end -- 2438
-	local t = now() -- 2440
-	DB:exec( -- 2441
-		("INSERT INTO " .. TABLE_SESSION) .. "(project_root, title, kind, root_session_id, parent_session_id, memory_scope, status, current_task_status, created_at, updated_at, work_mode)\n\t\tVALUES(?, ?, 'main', 0, 0, 'main', 'IDLE', 'IDLE', ?, ?, 'code')", -- 2441
-		{ -- 2444
-			projectRoot, -- 2444
-			title ~= "" and title or Path:getFilename(projectRoot), -- 2444
-			t, -- 2444
-			t -- 2444
-		} -- 2444
-	) -- 2444
-	local sessionId = getLastInsertRowId() -- 2446
-	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET root_session_id = ? WHERE id = ?", {sessionId, sessionId}) -- 2447
-	local session = getSessionItem(sessionId) -- 2448
-	if not session then -- 2448
-		return {success = false, message = "failed to create session"} -- 2450
-	end -- 2450
-	return {success = true, session = session} -- 2452
-end -- 2423
-function ____exports.createSubSession(parentSessionId, title) -- 2455
-	if title == nil then -- 2455
-		title = "" -- 2455
-	end -- 2455
-	local storage = requireAgentStorage() -- 2456
-	if not storage.success then -- 2456
-		return storage -- 2457
-	end -- 2457
-	local parent = getSessionItem(parentSessionId) -- 2458
-	if not parent then -- 2458
-		return {success = false, message = "parent session not found"} -- 2460
-	end -- 2460
-	local rootId = getSessionRootId(parent) -- 2462
-	if isProjectTaskAdmissionClosed(parent.projectRoot) then -- 2462
-		return {success = false, message = "project task admission is closed"} -- 2463
-	end -- 2463
-	local t = now() -- 2464
-	DB:exec( -- 2465
-		("INSERT INTO " .. TABLE_SESSION) .. "(project_root, title, kind, root_session_id, parent_session_id, memory_scope, status, current_task_status, created_at, updated_at)\n\t\tVALUES(?, ?, 'sub', ?, ?, '', 'IDLE', 'IDLE', ?, ?)", -- 2465
-		{ -- 2468
-			parent.projectRoot, -- 2468
-			title ~= "" and title or "Sub " .. tostring(rootId), -- 2468
-			rootId, -- 2468
-			parent.id, -- 2468
-			t, -- 2468
-			t -- 2468
-		} -- 2468
-	) -- 2468
-	local sessionId = getLastInsertRowId() -- 2470
-	local memoryScope = "subagents/" .. tostring(sessionId) -- 2471
-	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET memory_scope = ? WHERE id = ?", {memoryScope, sessionId}) -- 2472
-	local session = getSessionItem(sessionId) -- 2473
-	if not session then -- 2473
-		return {success = false, message = "failed to create sub session"} -- 2475
+	if not isValidProjectRoot(projectRoot) then -- 2427
+		return {success = false, message = "invalid projectRoot"} -- 2429
+	end -- 2429
+	local row = queryOne(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE project_root = ? AND kind = 'main'\n\t\tORDER BY updated_at DESC, id DESC\n\t\tLIMIT 1", {projectRoot}) -- 2431
+	if row and not newSession then -- 2431
+		return { -- 2440
+			success = true, -- 2440
+			session = restorePendingQuestionnaireState(rowToSession(row)).session -- 2440
+		} -- 2440
+	end -- 2440
+	local t = now() -- 2442
+	DB:exec( -- 2443
+		("INSERT INTO " .. TABLE_SESSION) .. "(project_root, title, kind, root_session_id, parent_session_id, memory_scope, status, current_task_status, created_at, updated_at, work_mode)\n\t\tVALUES(?, ?, 'main', 0, 0, 'main', 'IDLE', 'IDLE', ?, ?, 'code')", -- 2443
+		{ -- 2446
+			projectRoot, -- 2446
+			title ~= "" and title or Path:getFilename(projectRoot), -- 2446
+			t, -- 2446
+			t -- 2446
+		} -- 2446
+	) -- 2446
+	local sessionId = getLastInsertRowId() -- 2448
+	local memoryScope = newSession and "sessions/" .. tostring(sessionId) or "main" -- 2451
+	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET root_session_id = ?, memory_scope = ? WHERE id = ?", {sessionId, memoryScope, sessionId}) -- 2452
+	__TS__New(DualLayerStorage, projectRoot, memoryScope) -- 2453
+	local session = getSessionItem(sessionId) -- 2454
+	if not session then -- 2454
+		return {success = false, message = "failed to create session"} -- 2456
+	end -- 2456
+	return {success = true, session = session} -- 2458
+end -- 2425
+function ____exports.createSubSession(parentSessionId, title) -- 2473
+	if title == nil then -- 2473
+		title = "" -- 2473
+	end -- 2473
+	local storage = requireAgentStorage() -- 2474
+	if not storage.success then -- 2474
+		return storage -- 2475
 	end -- 2475
-	local parentStorage = __TS__New(DualLayerStorage, parent.projectRoot, parent.memoryScope) -- 2477
-	local subStorage = __TS__New(DualLayerStorage, parent.projectRoot, memoryScope) -- 2478
-	subStorage:writeMemory(parentStorage:readMemory()) -- 2479
-	return {success = true, session = session} -- 2480
-end -- 2455
-function spawnSubAgentSession(request) -- 2483
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2483
-		local normalizedTitle = __TS__StringTrim(sanitizeUTF8(request.title or "")) -- 2497
-		local rawPrompt = type(request.prompt) == "string" and request.prompt or toStr(request.prompt) -- 2498
-		local normalizedPrompt = normalizePromptTextSafe(request.prompt) -- 2499
-		if normalizedPrompt == "" then -- 2499
-			normalizedPrompt = buildSubAgentPromptFallback(normalizedTitle, request.expectedOutput, request.filesHint) -- 2501
-		end -- 2501
-		if normalizedPrompt == "" then -- 2501
-			local ____Log_144 = Log -- 2508
-			local ____temp_141 = #normalizedTitle -- 2508
-			local ____temp_142 = #rawPrompt -- 2508
-			local ____temp_143 = #toStr(request.expectedOutput) -- 2508
-			local ____opt_139 = request.filesHint -- 2508
-			____Log_144( -- 2508
-				"Warn", -- 2508
-				(((((("[AgentSession] sub agent prompt empty title_len=" .. tostring(____temp_141)) .. " raw_prompt_len=") .. tostring(____temp_142)) .. " expected_len=") .. tostring(____temp_143)) .. " files_hint_count=") .. tostring(____opt_139 and #____opt_139 or 0) -- 2508
-			) -- 2508
-			return ____awaiter_resolve(nil, {success = false, message = "sub agent prompt is empty"}) -- 2508
-		end -- 2508
-		Log( -- 2511
-			"Info", -- 2511
-			(((("[AgentSession] sub agent prompt prepared title_len=" .. tostring(#normalizedTitle)) .. " raw_prompt_len=") .. tostring(#rawPrompt)) .. " normalized_prompt_len=") .. tostring(#normalizedPrompt) -- 2511
-		) -- 2511
-		local parentSessionId = request.parentSessionId -- 2512
-		if not getSessionItem(parentSessionId) and request.projectRoot and request.projectRoot ~= "" then -- 2512
-			local fallbackParent = getLatestMainSessionByProjectRoot(request.projectRoot) -- 2514
-			if not fallbackParent then -- 2514
-				local createdMain = ____exports.createSession(request.projectRoot) -- 2516
-				if createdMain.success then -- 2516
-					fallbackParent = createdMain.session -- 2518
-				end -- 2518
-			end -- 2518
-			if fallbackParent then -- 2518
-				Log( -- 2522
-					"Warn", -- 2522
-					(((("[AgentSession] spawn fallback parent session requested=" .. tostring(request.parentSessionId)) .. " resolved=") .. tostring(fallbackParent.id)) .. " project=") .. request.projectRoot -- 2522
-				) -- 2522
-				parentSessionId = fallbackParent.id -- 2523
-			end -- 2523
-		end -- 2523
-		local parentSession = getSessionItem(parentSessionId) -- 2526
-		if not parentSession then -- 2526
-			return ____awaiter_resolve(nil, {success = false, message = "parent session not found"}) -- 2526
+	local parent = getSessionItem(parentSessionId) -- 2476
+	if not parent then -- 2476
+		return {success = false, message = "parent session not found"} -- 2478
+	end -- 2478
+	local rootId = getSessionRootId(parent) -- 2480
+	if isProjectTaskAdmissionClosed(parent.projectRoot) then -- 2480
+		return {success = false, message = "project task admission is closed"} -- 2481
+	end -- 2481
+	local t = now() -- 2482
+	DB:exec( -- 2483
+		("INSERT INTO " .. TABLE_SESSION) .. "(project_root, title, kind, root_session_id, parent_session_id, memory_scope, status, current_task_status, created_at, updated_at)\n\t\tVALUES(?, ?, 'sub', ?, ?, '', 'IDLE', 'IDLE', ?, ?)", -- 2483
+		{ -- 2486
+			parent.projectRoot, -- 2486
+			title ~= "" and title or "Sub " .. tostring(rootId), -- 2486
+			rootId, -- 2486
+			parent.id, -- 2486
+			t, -- 2486
+			t -- 2486
+		} -- 2486
+	) -- 2486
+	local sessionId = getLastInsertRowId() -- 2488
+	local memoryScope = "subagents/" .. tostring(sessionId) -- 2489
+	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET memory_scope = ? WHERE id = ?", {memoryScope, sessionId}) -- 2490
+	local session = getSessionItem(sessionId) -- 2491
+	if not session then -- 2491
+		return {success = false, message = "failed to create sub session"} -- 2493
+	end -- 2493
+	local parentStorage = __TS__New(DualLayerStorage, parent.projectRoot, parent.memoryScope) -- 2495
+	local subStorage = __TS__New(DualLayerStorage, parent.projectRoot, memoryScope) -- 2496
+	subStorage:writeMemory(parentStorage:readMemory()) -- 2497
+	return {success = true, session = session} -- 2498
+end -- 2473
+function spawnSubAgentSession(request) -- 2501
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2501
+		local normalizedTitle = __TS__StringTrim(sanitizeUTF8(request.title or "")) -- 2515
+		local rawPrompt = type(request.prompt) == "string" and request.prompt or toStr(request.prompt) -- 2516
+		local normalizedPrompt = normalizePromptTextSafe(request.prompt) -- 2517
+		if normalizedPrompt == "" then -- 2517
+			normalizedPrompt = buildSubAgentPromptFallback(normalizedTitle, request.expectedOutput, request.filesHint) -- 2519
+		end -- 2519
+		if normalizedPrompt == "" then -- 2519
+			local ____Log_144 = Log -- 2526
+			local ____temp_141 = #normalizedTitle -- 2526
+			local ____temp_142 = #rawPrompt -- 2526
+			local ____temp_143 = #toStr(request.expectedOutput) -- 2526
+			local ____opt_139 = request.filesHint -- 2526
+			____Log_144( -- 2526
+				"Warn", -- 2526
+				(((((("[AgentSession] sub agent prompt empty title_len=" .. tostring(____temp_141)) .. " raw_prompt_len=") .. tostring(____temp_142)) .. " expected_len=") .. tostring(____temp_143)) .. " files_hint_count=") .. tostring(____opt_139 and #____opt_139 or 0) -- 2526
+			) -- 2526
+			return ____awaiter_resolve(nil, {success = false, message = "sub agent prompt is empty"}) -- 2526
 		end -- 2526
-		local runningSubSessionCount = countRunningSubSessions(getSessionRootId(parentSession)) -- 2530
-		if isProjectTaskAdmissionClosed(parentSession.projectRoot) then -- 2530
-			return ____awaiter_resolve(nil, {success = false, message = "project task admission is closed"}) -- 2530
-		end -- 2530
-		if runningSubSessionCount >= MAX_CONCURRENT_SUB_AGENTS then -- 2530
-			return ____awaiter_resolve(nil, {success = false, message = "已达到子代理并发上限，暂无法派出新的代理。"}) -- 2530
-		end -- 2530
-		local agentType = type(request.agentType) == "string" and __TS__StringTrim(request.agentType) or "" -- 2535
-		local subPrompt = normalizedPrompt -- 2536
-		if agentType ~= "" and agentType ~= "general" then -- 2536
-			local wakeContext = TeamWake.buildTeamWakeContext(parentSession.projectRoot, agentType) -- 2538
-			if wakeContext ~= "" then -- 2538
+		Log( -- 2529
+			"Info", -- 2529
+			(((("[AgentSession] sub agent prompt prepared title_len=" .. tostring(#normalizedTitle)) .. " raw_prompt_len=") .. tostring(#rawPrompt)) .. " normalized_prompt_len=") .. tostring(#normalizedPrompt) -- 2529
+		) -- 2529
+		local parentSessionId = request.parentSessionId -- 2530
+		if not getSessionItem(parentSessionId) and request.projectRoot and request.projectRoot ~= "" then -- 2530
+			local fallbackParent = getLatestMainSessionByProjectRoot(request.projectRoot) -- 2532
+			if not fallbackParent then -- 2532
+				local createdMain = ____exports.createSession(request.projectRoot) -- 2534
+				if createdMain.success then -- 2534
+					fallbackParent = createdMain.session -- 2536
+				end -- 2536
+			end -- 2536
+			if fallbackParent then -- 2536
+				Log( -- 2540
+					"Warn", -- 2540
+					(((("[AgentSession] spawn fallback parent session requested=" .. tostring(request.parentSessionId)) .. " resolved=") .. tostring(fallbackParent.id)) .. " project=") .. request.projectRoot -- 2540
+				) -- 2540
+				parentSessionId = fallbackParent.id -- 2541
+			end -- 2541
+		end -- 2541
+		local parentSession = getSessionItem(parentSessionId) -- 2544
+		if not parentSession then -- 2544
+			return ____awaiter_resolve(nil, {success = false, message = "parent session not found"}) -- 2544
+		end -- 2544
+		local runningSubSessionCount = countRunningSubSessions(getSessionRootId(parentSession)) -- 2548
+		if isProjectTaskAdmissionClosed(parentSession.projectRoot) then -- 2548
+			return ____awaiter_resolve(nil, {success = false, message = "project task admission is closed"}) -- 2548
+		end -- 2548
+		if runningSubSessionCount >= MAX_CONCURRENT_SUB_AGENTS then -- 2548
+			return ____awaiter_resolve(nil, {success = false, message = "已达到子代理并发上限，暂无法派出新的代理。"}) -- 2548
+		end -- 2548
+		local agentType = type(request.agentType) == "string" and __TS__StringTrim(request.agentType) or "" -- 2553
+		local subPrompt = normalizedPrompt -- 2554
+		if agentType ~= "" and agentType ~= "general" then -- 2554
+			local wakeContext = TeamWake.buildTeamWakeContext(parentSession.projectRoot, agentType) -- 2556
+			if wakeContext ~= "" then -- 2556
 				subPrompt = (wakeContext .. "\n\n---\n\n# Task\n") .. normalizedPrompt
-				Log( -- 2541
-					"Info", -- 2541
-					(("[AgentSession] team wake context type=" .. agentType) .. " added_len=") .. tostring(#subPrompt - #normalizedPrompt) -- 2541
-				) -- 2541
-			else -- 2541
-				Log("Info", ("[AgentSession] team wake context type=" .. agentType) .. " empty (no team files yet)") -- 2543
-			end -- 2543
-		end -- 2543
-		local created = ____exports.createSubSession(parentSessionId, request.title) -- 2546
-		if not created.success then -- 2546
-			return ____awaiter_resolve(nil, created) -- 2546
-		end -- 2546
-		writeSpawnInfo( -- 2550
-			created.session.projectRoot, -- 2550
-			created.session.memoryScope, -- 2550
-			{ -- 2550
-				sessionId = created.session.id, -- 2551
-				rootSessionId = created.session.rootSessionId, -- 2552
-				parentSessionId = created.session.parentSessionId, -- 2553
-				title = created.session.title, -- 2554
-				prompt = normalizedPrompt, -- 2555
-				goal = normalizedTitle ~= "" and normalizedTitle or request.title, -- 2556
-				expectedOutput = request.expectedOutput or "", -- 2557
-				filesHint = request.filesHint or ({}), -- 2558
-				agentType = agentType, -- 2559
-				status = "RUNNING", -- 2560
-				success = false, -- 2561
-				resultFilePath = "", -- 2562
-				artifactDir = getArtifactRelativeDir(created.session.memoryScope), -- 2563
-				sourceTaskId = 0, -- 2564
-				createdAt = os.date("!%Y-%m-%dT%H:%M:%SZ"), -- 2565
-				createdAtTs = created.session.createdAt, -- 2566
-				finishedAt = "", -- 2567
-				finishedAtTs = 0 -- 2568
-			} -- 2568
-		) -- 2568
-		local sent = ____exports.sendPrompt( -- 2570
-			created.session.id, -- 2570
-			subPrompt, -- 2570
-			request.disabledAgentTools, -- 2570
-			nil, -- 2570
-			nil, -- 2570
-			request.llmConfig -- 2570
-		) -- 2570
-		if not sent.success then -- 2570
-			return ____awaiter_resolve(nil, {success = false, message = sent.message}) -- 2570
-		end -- 2570
-		return ____awaiter_resolve(nil, {success = true, sessionId = created.session.id, taskId = sent.taskId, title = created.session.title}) -- 2570
-	end) -- 2570
-end -- 2570
-function appendSubAgentHandoffStep(session, taskId, result, summary) -- 2694
-	local rootSession = getRootSessionItem(session.id) -- 2695
-	if not rootSession then -- 2695
-		return false -- 2696
-	end -- 2696
-	local changeSet = result.changeSet or getTaskChangeSetSummary(taskId) -- 2697
-	local createdAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2698
-	local queueResult = handoffs:write( -- 2699
-		rootSession.projectRoot, -- 2699
-		rootSession.memoryScope, -- 2699
-		{ -- 2699
-			id = (("sub_" .. tostring(session.id)) .. "_") .. tostring(taskId), -- 2700
-			sourceSessionId = session.id, -- 2701
-			sourceTitle = session.title, -- 2702
-			sourceTaskId = taskId, -- 2703
-			message = summary, -- 2704
-			prompt = result.prompt, -- 2705
-			goal = result.goal, -- 2706
-			expectedOutput = result.expectedOutput or "", -- 2707
-			filesHint = result.filesHint or ({}), -- 2708
-			success = result.success, -- 2709
-			status = result.status, -- 2710
-			resultFilePath = result.resultFilePath, -- 2711
-			artifactDir = result.artifactDir, -- 2712
-			finishedAt = result.finishedAt, -- 2713
-			changeSet = changeSet, -- 2714
-			handoffEvidence = result.handoffEvidence, -- 2715
-			memoryEntry = result.memoryEntry, -- 2716
-			completion = result.completion, -- 2717
-			createdAt = createdAt -- 2718
-		} -- 2718
-	) -- 2718
-	if not queueResult then -- 2718
-		Log( -- 2721
-			"Warn", -- 2721
-			(("[AgentSession] failed to queue sub-agent handoff root=" .. tostring(rootSession.id)) .. " source=") .. tostring(session.id) -- 2721
-		) -- 2721
-		return false -- 2722
-	end -- 2722
-	if rootSession.currentTaskId and rootSession.currentTaskId > 0 then -- 2722
-		addTaskReference(rootSession.currentTaskId, taskId) -- 2725
-	end -- 2725
-	if not (rootSession.currentTaskStatus == "RUNNING" and rootSession.currentTaskId and activeStopTokens[rootSession.currentTaskId]) then -- 2725
-		flushPendingSubAgentHandoffs(rootSession) -- 2728
-	end -- 2728
-	return true -- 2730
-end -- 2730
-function finalizeSubSession(session, taskId, success, message, completion, forceHandoff, stopped) -- 2733
-	if forceHandoff == nil then -- 2733
-		forceHandoff = false -- 2739
-	end -- 2739
-	if stopped == nil then -- 2739
-		stopped = false -- 2740
+				Log( -- 2559
+					"Info", -- 2559
+					(("[AgentSession] team wake context type=" .. agentType) .. " added_len=") .. tostring(#subPrompt - #normalizedPrompt) -- 2559
+				) -- 2559
+			else -- 2559
+				Log("Info", ("[AgentSession] team wake context type=" .. agentType) .. " empty (no team files yet)") -- 2561
+			end -- 2561
+		end -- 2561
+		local created = ____exports.createSubSession(parentSessionId, request.title) -- 2564
+		if not created.success then -- 2564
+			return ____awaiter_resolve(nil, created) -- 2564
+		end -- 2564
+		writeSpawnInfo( -- 2568
+			created.session.projectRoot, -- 2568
+			created.session.memoryScope, -- 2568
+			{ -- 2568
+				sessionId = created.session.id, -- 2569
+				rootSessionId = created.session.rootSessionId, -- 2570
+				parentSessionId = created.session.parentSessionId, -- 2571
+				title = created.session.title, -- 2572
+				prompt = normalizedPrompt, -- 2573
+				goal = normalizedTitle ~= "" and normalizedTitle or request.title, -- 2574
+				expectedOutput = request.expectedOutput or "", -- 2575
+				filesHint = request.filesHint or ({}), -- 2576
+				agentType = agentType, -- 2577
+				status = "RUNNING", -- 2578
+				success = false, -- 2579
+				resultFilePath = "", -- 2580
+				artifactDir = getArtifactRelativeDir(created.session.memoryScope), -- 2581
+				sourceTaskId = 0, -- 2582
+				createdAt = os.date("!%Y-%m-%dT%H:%M:%SZ"), -- 2583
+				createdAtTs = created.session.createdAt, -- 2584
+				finishedAt = "", -- 2585
+				finishedAtTs = 0 -- 2586
+			} -- 2586
+		) -- 2586
+		local sent = ____exports.sendPrompt( -- 2588
+			created.session.id, -- 2588
+			subPrompt, -- 2588
+			request.disabledAgentTools, -- 2588
+			nil, -- 2588
+			nil, -- 2588
+			request.llmConfig -- 2588
+		) -- 2588
+		if not sent.success then -- 2588
+			return ____awaiter_resolve(nil, {success = false, message = sent.message}) -- 2588
+		end -- 2588
+		return ____awaiter_resolve(nil, {success = true, sessionId = created.session.id, taskId = sent.taskId, title = created.session.title}) -- 2588
+	end) -- 2588
+end -- 2588
+function appendSubAgentHandoffStep(session, taskId, result, summary) -- 2712
+	local rootSession = getRootSessionItem(session.id) -- 2713
+	if not rootSession then -- 2713
+		return false -- 2714
+	end -- 2714
+	local changeSet = result.changeSet or getTaskChangeSetSummary(taskId) -- 2715
+	local createdAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2716
+	local queueResult = handoffs:write( -- 2717
+		rootSession.projectRoot, -- 2717
+		rootSession.memoryScope, -- 2717
+		{ -- 2717
+			id = (("sub_" .. tostring(session.id)) .. "_") .. tostring(taskId), -- 2718
+			sourceSessionId = session.id, -- 2719
+			sourceTitle = session.title, -- 2720
+			sourceTaskId = taskId, -- 2721
+			message = summary, -- 2722
+			prompt = result.prompt, -- 2723
+			goal = result.goal, -- 2724
+			expectedOutput = result.expectedOutput or "", -- 2725
+			filesHint = result.filesHint or ({}), -- 2726
+			success = result.success, -- 2727
+			status = result.status, -- 2728
+			resultFilePath = result.resultFilePath, -- 2729
+			artifactDir = result.artifactDir, -- 2730
+			finishedAt = result.finishedAt, -- 2731
+			changeSet = changeSet, -- 2732
+			handoffEvidence = result.handoffEvidence, -- 2733
+			memoryEntry = result.memoryEntry, -- 2734
+			completion = result.completion, -- 2735
+			createdAt = createdAt -- 2736
+		} -- 2736
+	) -- 2736
+	if not queueResult then -- 2736
+		Log( -- 2739
+			"Warn", -- 2739
+			(("[AgentSession] failed to queue sub-agent handoff root=" .. tostring(rootSession.id)) .. " source=") .. tostring(session.id) -- 2739
+		) -- 2739
+		return false -- 2740
 	end -- 2740
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2740
-		local rootSessionId = getSessionRootId(session) -- 2742
-		local rootSession = getRootSessionItem(session.id) -- 2743
-		if not rootSession then -- 2743
-			return ____awaiter_resolve(nil, {success = false, message = "root session not found"}) -- 2743
-		end -- 2743
-		local spawnInfo = getSessionSpawnInfo(session) -- 2747
-		local finishedAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2748
-		local finishedAtTs = now() -- 2749
-		local resultText = sanitizeUTF8(message) -- 2750
-		local changeSet = getTaskChangeSetSummary(taskId) -- 2751
-		local handoffEvidence = getTaskHandoffEvidence(taskId, changeSet) -- 2752
-		local ____completion_156 = completion -- 2754
-		if ____completion_156 == nil then -- 2754
-			local ____normalizeAgentCompletionReport_155 = normalizeAgentCompletionReport -- 2754
-			local ____opt_153 = handoffEvidence.lastBuild -- 2754
-			____completion_156 = ____normalizeAgentCompletionReport_155({outcome = (____opt_153 and ____opt_153.result) == "passed" and "completed" or "partial", knownIssues = {}}) -- 2754
-		end -- 2754
-		local completionReport = ____completion_156 -- 2754
-		completionReport = reconcileCompletionWithHandoffEvidence(completionReport, handoffEvidence) -- 2758
-		if not success and completionReport.outcome == "completed" and not forceHandoff then -- 2758
-			completionReport = normalizeAgentCompletionReport(__TS__ObjectAssign({}, completionReport, {outcome = "blocked", knownIssues = {resultText ~= "" and resultText or "The sub-agent did not complete."}})) -- 2760
-		end -- 2760
-		if forceHandoff and not success and completionReport.outcome ~= "partial" then -- 2760
-			completionReport = normalizeAgentCompletionReport(__TS__ObjectAssign({}, completionReport, {outcome = "partial", knownIssues = #completionReport.knownIssues > 0 and completionReport.knownIssues or ({resultText ~= "" and resultText or "The sub-agent handoff summary could not be completed."})})) -- 2767
-		end -- 2767
-		local completed = success and completionReport.outcome == "completed" -- 2775
-		local recordStatus = completed and "DONE" or ((stopped or completionReport.outcome == "partial") and "STOPPED" or "FAILED") -- 2776
-		local record = { -- 2779
-			sessionId = session.id, -- 2780
-			rootSessionId = rootSessionId, -- 2781
-			parentSessionId = session.parentSessionId, -- 2782
-			title = session.title, -- 2783
-			prompt = spawnInfo and spawnInfo.prompt or "", -- 2784
-			goal = spawnInfo and spawnInfo.goal or session.title, -- 2785
-			expectedOutput = spawnInfo and spawnInfo.expectedOutput or "", -- 2786
-			filesHint = spawnInfo and spawnInfo.filesHint or ({}), -- 2787
-			status = recordStatus, -- 2788
-			success = completed, -- 2789
-			resultFilePath = Path( -- 2790
-				getArtifactRelativeDir(session.memoryScope), -- 2790
-				("RESULT-" .. tostring(taskId)) .. ".md" -- 2790
-			), -- 2790
-			artifactDir = getArtifactRelativeDir(session.memoryScope), -- 2791
-			sourceTaskId = taskId, -- 2792
-			createdAt = spawnInfo and spawnInfo.createdAt or finishedAt, -- 2793
-			finishedAt = finishedAt, -- 2794
-			createdAtTs = session.createdAt, -- 2795
-			finishedAtTs = finishedAtTs, -- 2796
-			changeSet = changeSet, -- 2797
-			handoffEvidence = handoffEvidence, -- 2798
-			completion = completionReport -- 2799
-		} -- 2799
-		local ____record_success_167 -- 2801
-		if record.success then -- 2801
-			____record_success_167 = buildStructuredSubAgentMemoryEntry(record) -- 2801
-		else -- 2801
-			____record_success_167 = nil -- 2801
-		end -- 2801
-		record.memoryEntry = ____record_success_167 -- 2801
-		if not writeSubAgentResultFile(session, record, resultText) then -- 2801
-			return ____awaiter_resolve(nil, {success = false, message = "failed to persist sub session result file"}) -- 2801
-		end -- 2801
-		if not writeSpawnInfo(session.projectRoot, session.memoryScope, { -- 2801
-			sessionId = record.sessionId, -- 2806
-			rootSessionId = record.rootSessionId, -- 2807
-			parentSessionId = record.parentSessionId, -- 2808
-			title = record.title, -- 2809
-			prompt = record.prompt, -- 2810
-			goal = record.goal, -- 2811
-			expectedOutput = record.expectedOutput or "", -- 2812
-			filesHint = record.filesHint or ({}), -- 2813
-			status = record.status, -- 2814
-			success = record.success, -- 2815
-			resultFilePath = record.resultFilePath, -- 2816
-			artifactDir = record.artifactDir, -- 2817
-			sourceTaskId = record.sourceTaskId, -- 2818
-			createdAt = record.createdAt, -- 2819
-			finishedAt = record.finishedAt, -- 2820
-			createdAtTs = record.createdAtTs, -- 2821
-			finishedAtTs = record.finishedAtTs, -- 2822
-			changeSet = record.changeSet, -- 2823
-			handoffEvidence = record.handoffEvidence, -- 2824
-			memoryEntry = record.memoryEntry, -- 2825
-			memoryEntryError = record.memoryEntryError, -- 2826
-			completion = record.completion -- 2827
-		}) then -- 2827
-			return ____awaiter_resolve(nil, {success = false, message = "failed to persist sub session spawn info"}) -- 2827
-		end -- 2827
-		if not appendSubAgentHandoffStep(session, taskId, record, resultText) then -- 2827
-			return ____awaiter_resolve(nil, {success = false, message = "failed to queue sub-agent handoff"}) -- 2827
-		end -- 2827
-		if success or forceHandoff then -- 2827
-			deleteSessionRecords(session.id, true) -- 2835
-			emitSessionDeletedPatch(session.id, rootSessionId, rootSession.projectRoot) -- 2836
-		end -- 2836
-		return ____awaiter_resolve(nil, {success = true}) -- 2836
-	end) -- 2836
-end -- 2836
-function stopClearedSubSession(session, taskId) -- 2841
-	local spawnInfo = getSessionSpawnInfo(session) -- 2842
-	local finishedAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2843
-	local rootSessionId = getSessionRootId(session) -- 2844
-	Tools.setTaskStatus(taskId, "STOPPED") -- 2845
-	setSessionState(session.id, "STOPPED", taskId, "STOPPED") -- 2846
-	if not writeSpawnInfo( -- 2846
-		session.projectRoot, -- 2847
-		session.memoryScope, -- 2847
-		{ -- 2847
-			sessionId = session.id, -- 2848
-			rootSessionId = rootSessionId, -- 2849
-			parentSessionId = session.parentSessionId, -- 2850
-			title = session.title, -- 2851
-			prompt = spawnInfo and spawnInfo.prompt or "", -- 2852
-			goal = spawnInfo and spawnInfo.goal or session.title, -- 2853
-			expectedOutput = spawnInfo and spawnInfo.expectedOutput or "", -- 2854
-			filesHint = spawnInfo and spawnInfo.filesHint or ({}), -- 2855
-			status = "STOPPED", -- 2856
-			success = false, -- 2857
-			cleared = true, -- 2858
-			resultFilePath = "", -- 2859
-			artifactDir = getArtifactRelativeDir(session.memoryScope), -- 2860
-			sourceTaskId = taskId, -- 2861
-			createdAt = spawnInfo and spawnInfo.createdAt or finishedAt, -- 2862
-			finishedAt = finishedAt, -- 2863
-			createdAtTs = session.createdAt, -- 2864
-			finishedAtTs = now() -- 2865
-		} -- 2865
-	) then -- 2865
-		return {success = false, message = "failed to persist cleared sub session spawn info"} -- 2867
-	end -- 2867
-	deleteSessionRecords(session.id, true) -- 2869
-	emitSessionDeletedPatch(session.id, rootSessionId, session.projectRoot) -- 2870
-	return {success = true} -- 2871
-end -- 2871
-function startImmediatePrompt(sessionId, prompt, disabledAgentTools, workMode, llmConfigId, llmConfig, maxSteps, inputId) -- 2874
-	local session = getSessionItem(sessionId) -- 2875
-	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 2875
-		return {success = false, message = "project task admission is closed"} -- 2876
-	end -- 2876
-	if not session then -- 2876
-		return {success = false, message = "session not found"} -- 2878
-	end -- 2878
-	if getPendingQuestionnaire(sessionId) then -- 2878
-		return {success = false, message = "complete the pending questionnaire before sending another prompt"} -- 2880
-	end -- 2880
-	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 2880
-		return {success = false, message = "session task is finalizing"} -- 2882
-	end -- 2882
-	if session.currentTaskStatus == "RUNNING" and session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] then -- 2882
-		return {success = false, message = "session task is still running"} -- 2885
+	if rootSession.currentTaskId and rootSession.currentTaskId > 0 then -- 2740
+		addTaskReference(rootSession.currentTaskId, taskId) -- 2743
+	end -- 2743
+	if not (rootSession.currentTaskStatus == "RUNNING" and rootSession.currentTaskId and activeStopTokens[rootSession.currentTaskId]) then -- 2743
+		flushPendingSubAgentHandoffs(rootSession) -- 2746
+	end -- 2746
+	return true -- 2748
+end -- 2748
+function finalizeSubSession(session, taskId, success, message, completion, forceHandoff, stopped) -- 2751
+	if forceHandoff == nil then -- 2751
+		forceHandoff = false -- 2757
+	end -- 2757
+	if stopped == nil then -- 2757
+		stopped = false -- 2758
+	end -- 2758
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2758
+		local rootSessionId = getSessionRootId(session) -- 2760
+		local rootSession = getRootSessionItem(session.id) -- 2761
+		if not rootSession then -- 2761
+			return ____awaiter_resolve(nil, {success = false, message = "root session not found"}) -- 2761
+		end -- 2761
+		local spawnInfo = getSessionSpawnInfo(session) -- 2765
+		local finishedAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2766
+		local finishedAtTs = now() -- 2767
+		local resultText = sanitizeUTF8(message) -- 2768
+		local changeSet = getTaskChangeSetSummary(taskId) -- 2769
+		local handoffEvidence = getTaskHandoffEvidence(taskId, changeSet) -- 2770
+		local ____completion_156 = completion -- 2772
+		if ____completion_156 == nil then -- 2772
+			local ____normalizeAgentCompletionReport_155 = normalizeAgentCompletionReport -- 2772
+			local ____opt_153 = handoffEvidence.lastBuild -- 2772
+			____completion_156 = ____normalizeAgentCompletionReport_155({outcome = (____opt_153 and ____opt_153.result) == "passed" and "completed" or "partial", knownIssues = {}}) -- 2772
+		end -- 2772
+		local completionReport = ____completion_156 -- 2772
+		completionReport = reconcileCompletionWithHandoffEvidence(completionReport, handoffEvidence) -- 2776
+		if not success and completionReport.outcome == "completed" and not forceHandoff then -- 2776
+			completionReport = normalizeAgentCompletionReport(__TS__ObjectAssign({}, completionReport, {outcome = "blocked", knownIssues = {resultText ~= "" and resultText or "The sub-agent did not complete."}})) -- 2778
+		end -- 2778
+		if forceHandoff and not success and completionReport.outcome ~= "partial" then -- 2778
+			completionReport = normalizeAgentCompletionReport(__TS__ObjectAssign({}, completionReport, {outcome = "partial", knownIssues = #completionReport.knownIssues > 0 and completionReport.knownIssues or ({resultText ~= "" and resultText or "The sub-agent handoff summary could not be completed."})})) -- 2785
+		end -- 2785
+		local completed = success and completionReport.outcome == "completed" -- 2793
+		local recordStatus = completed and "DONE" or ((stopped or completionReport.outcome == "partial") and "STOPPED" or "FAILED") -- 2794
+		local record = { -- 2797
+			sessionId = session.id, -- 2798
+			rootSessionId = rootSessionId, -- 2799
+			parentSessionId = session.parentSessionId, -- 2800
+			title = session.title, -- 2801
+			prompt = spawnInfo and spawnInfo.prompt or "", -- 2802
+			goal = spawnInfo and spawnInfo.goal or session.title, -- 2803
+			expectedOutput = spawnInfo and spawnInfo.expectedOutput or "", -- 2804
+			filesHint = spawnInfo and spawnInfo.filesHint or ({}), -- 2805
+			status = recordStatus, -- 2806
+			success = completed, -- 2807
+			resultFilePath = Path( -- 2808
+				getArtifactRelativeDir(session.memoryScope), -- 2808
+				("RESULT-" .. tostring(taskId)) .. ".md" -- 2808
+			), -- 2808
+			artifactDir = getArtifactRelativeDir(session.memoryScope), -- 2809
+			sourceTaskId = taskId, -- 2810
+			createdAt = spawnInfo and spawnInfo.createdAt or finishedAt, -- 2811
+			finishedAt = finishedAt, -- 2812
+			createdAtTs = session.createdAt, -- 2813
+			finishedAtTs = finishedAtTs, -- 2814
+			changeSet = changeSet, -- 2815
+			handoffEvidence = handoffEvidence, -- 2816
+			completion = completionReport -- 2817
+		} -- 2817
+		local ____record_success_167 -- 2819
+		if record.success then -- 2819
+			____record_success_167 = buildStructuredSubAgentMemoryEntry(record) -- 2819
+		else -- 2819
+			____record_success_167 = nil -- 2819
+		end -- 2819
+		record.memoryEntry = ____record_success_167 -- 2819
+		if not writeSubAgentResultFile(session, record, resultText) then -- 2819
+			return ____awaiter_resolve(nil, {success = false, message = "failed to persist sub session result file"}) -- 2819
+		end -- 2819
+		if not writeSpawnInfo(session.projectRoot, session.memoryScope, { -- 2819
+			sessionId = record.sessionId, -- 2824
+			rootSessionId = record.rootSessionId, -- 2825
+			parentSessionId = record.parentSessionId, -- 2826
+			title = record.title, -- 2827
+			prompt = record.prompt, -- 2828
+			goal = record.goal, -- 2829
+			expectedOutput = record.expectedOutput or "", -- 2830
+			filesHint = record.filesHint or ({}), -- 2831
+			status = record.status, -- 2832
+			success = record.success, -- 2833
+			resultFilePath = record.resultFilePath, -- 2834
+			artifactDir = record.artifactDir, -- 2835
+			sourceTaskId = record.sourceTaskId, -- 2836
+			createdAt = record.createdAt, -- 2837
+			finishedAt = record.finishedAt, -- 2838
+			createdAtTs = record.createdAtTs, -- 2839
+			finishedAtTs = record.finishedAtTs, -- 2840
+			changeSet = record.changeSet, -- 2841
+			handoffEvidence = record.handoffEvidence, -- 2842
+			memoryEntry = record.memoryEntry, -- 2843
+			memoryEntryError = record.memoryEntryError, -- 2844
+			completion = record.completion -- 2845
+		}) then -- 2845
+			return ____awaiter_resolve(nil, {success = false, message = "failed to persist sub session spawn info"}) -- 2845
+		end -- 2845
+		if not appendSubAgentHandoffStep(session, taskId, record, resultText) then -- 2845
+			return ____awaiter_resolve(nil, {success = false, message = "failed to queue sub-agent handoff"}) -- 2845
+		end -- 2845
+		if success or forceHandoff then -- 2845
+			deleteSessionRecords(session.id, true) -- 2853
+			emitSessionDeletedPatch(session.id, rootSessionId, rootSession.projectRoot) -- 2854
+		end -- 2854
+		return ____awaiter_resolve(nil, {success = true}) -- 2854
+	end) -- 2854
+end -- 2854
+function stopClearedSubSession(session, taskId) -- 2859
+	local spawnInfo = getSessionSpawnInfo(session) -- 2860
+	local finishedAt = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2861
+	local rootSessionId = getSessionRootId(session) -- 2862
+	Tools.setTaskStatus(taskId, "STOPPED") -- 2863
+	setSessionState(session.id, "STOPPED", taskId, "STOPPED") -- 2864
+	if not writeSpawnInfo( -- 2864
+		session.projectRoot, -- 2865
+		session.memoryScope, -- 2865
+		{ -- 2865
+			sessionId = session.id, -- 2866
+			rootSessionId = rootSessionId, -- 2867
+			parentSessionId = session.parentSessionId, -- 2868
+			title = session.title, -- 2869
+			prompt = spawnInfo and spawnInfo.prompt or "", -- 2870
+			goal = spawnInfo and spawnInfo.goal or session.title, -- 2871
+			expectedOutput = spawnInfo and spawnInfo.expectedOutput or "", -- 2872
+			filesHint = spawnInfo and spawnInfo.filesHint or ({}), -- 2873
+			status = "STOPPED", -- 2874
+			success = false, -- 2875
+			cleared = true, -- 2876
+			resultFilePath = "", -- 2877
+			artifactDir = getArtifactRelativeDir(session.memoryScope), -- 2878
+			sourceTaskId = taskId, -- 2879
+			createdAt = spawnInfo and spawnInfo.createdAt or finishedAt, -- 2880
+			finishedAt = finishedAt, -- 2881
+			createdAtTs = session.createdAt, -- 2882
+			finishedAtTs = now() -- 2883
+		} -- 2883
+	) then -- 2883
+		return {success = false, message = "failed to persist cleared sub session spawn info"} -- 2885
 	end -- 2885
-	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 2887
-	if normalizedPrompt == "" and session.kind == "sub" then -- 2887
-		local spawnInfo = getSessionSpawnInfo(session) -- 2889
-		if spawnInfo then -- 2889
-			normalizedPrompt = normalizePromptTextSafe(spawnInfo.prompt) -- 2891
-			if normalizedPrompt == "" then -- 2891
-				normalizedPrompt = buildSubAgentPromptFallback(spawnInfo.goal, spawnInfo.expectedOutput, spawnInfo.filesHint) -- 2893
-			end -- 2893
-		end -- 2893
-	end -- 2893
-	if normalizedPrompt == "" then -- 2893
-		return {success = false, message = "prompt is empty"} -- 2902
-	end -- 2902
-	local nextWorkMode = session.kind == "main" and normalizeWorkMode(workMode, session.workMode) or "code" -- 2904
-	if session.workMode ~= nextWorkMode then -- 2904
-		DB:exec( -- 2906
-			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 2906
-			{ -- 2906
-				nextWorkMode, -- 2906
-				now(), -- 2906
-				session.id -- 2906
-			} -- 2906
-		) -- 2906
-		session.workMode = nextWorkMode -- 2907
-	end -- 2907
-	local boundedMaxSteps = type(maxSteps) == "number" and maxSteps >= 1 and maxSteps <= AgentConfig.AGENT_DEFAULTS.maxSteps and math.floor(maxSteps) or nil -- 2909
-	return startPromptTask( -- 2910
-		session, -- 2910
-		normalizedPrompt, -- 2910
-		nil, -- 2910
-		normalizeDisabledAgentTools(disabledAgentTools), -- 2910
-		{ -- 2910
-			workMode = nextWorkMode, -- 2910
-			llmConfigId = llmConfigId, -- 2910
-			llmConfig = llmConfig, -- 2910
-			maxSteps = boundedMaxSteps, -- 2910
-			inputId = inputId -- 2910
-		} -- 2910
-	) -- 2910
-end -- 2910
-function startLocalPrompt(sessionId, prompt, localAgentConfigId, inputId) -- 2913
-	local session = getSessionItem(sessionId) -- 2914
-	if not session then -- 2914
-		return {success = false, message = "session not found"} -- 2915
-	end -- 2915
-	if session.kind ~= "main" then -- 2915
-		return {success = false, message = "local Agent only supports main sessions"} -- 2916
-	end -- 2916
-	if getPendingQuestionnaire(sessionId) then -- 2916
-		return {success = false, message = "complete the pending questionnaire before sending another prompt"} -- 2917
-	end -- 2917
-	if session.currentTaskStatus == "RUNNING" then -- 2917
-		return {success = false, message = "session task is still running"} -- 2918
-	end -- 2918
-	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 2919
-	if normalizedPrompt == "" then -- 2919
+	deleteSessionRecords(session.id, true) -- 2887
+	emitSessionDeletedPatch(session.id, rootSessionId, session.projectRoot) -- 2888
+	return {success = true} -- 2889
+end -- 2889
+function startImmediatePrompt(sessionId, prompt, disabledAgentTools, workMode, llmConfigId, llmConfig, maxSteps, inputId) -- 2892
+	local session = getSessionItem(sessionId) -- 2893
+	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 2893
+		return {success = false, message = "project task admission is closed"} -- 2894
+	end -- 2894
+	if not session then -- 2894
+		return {success = false, message = "session not found"} -- 2896
+	end -- 2896
+	if getPendingQuestionnaire(sessionId) then -- 2896
+		return {success = false, message = "complete the pending questionnaire before sending another prompt"} -- 2898
+	end -- 2898
+	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 2898
+		return {success = false, message = "session task is finalizing"} -- 2900
+	end -- 2900
+	if session.currentTaskStatus == "RUNNING" and session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] then -- 2900
+		return {success = false, message = "session task is still running"} -- 2903
+	end -- 2903
+	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 2905
+	if normalizedPrompt == "" and session.kind == "sub" then -- 2905
+		local spawnInfo = getSessionSpawnInfo(session) -- 2907
+		if spawnInfo then -- 2907
+			normalizedPrompt = normalizePromptTextSafe(spawnInfo.prompt) -- 2909
+			if normalizedPrompt == "" then -- 2909
+				normalizedPrompt = buildSubAgentPromptFallback(spawnInfo.goal, spawnInfo.expectedOutput, spawnInfo.filesHint) -- 2911
+			end -- 2911
+		end -- 2911
+	end -- 2911
+	if normalizedPrompt == "" then -- 2911
 		return {success = false, message = "prompt is empty"} -- 2920
 	end -- 2920
-	local config = LocalAgent.getConfig(localAgentConfigId) -- 2921
-	if not config then -- 2921
-		return {success = false, message = "local Agent config not found"} -- 2922
-	end -- 2922
-	if not config.verifiedAt then -- 2922
-		return {success = false, message = "local Agent config is not verified"} -- 2923
-	end -- 2923
-	local taskRes = Tools.createTask(normalizedPrompt, "code") -- 2924
-	if not taskRes.success then -- 2924
-		return taskRes -- 2925
+	local nextWorkMode = session.kind == "main" and normalizeWorkMode(workMode, session.workMode) or "code" -- 2922
+	if session.workMode ~= nextWorkMode then -- 2922
+		DB:exec( -- 2924
+			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 2924
+			{ -- 2924
+				nextWorkMode, -- 2924
+				now(), -- 2924
+				session.id -- 2924
+			} -- 2924
+		) -- 2924
+		session.workMode = nextWorkMode -- 2925
 	end -- 2925
-	local taskId = taskRes.taskId -- 2926
-	local messageId = insertMessage(session.id, "user", normalizedPrompt, taskId) -- 2927
-	if inputId ~= nil then -- 2927
-		InputInbox.markDelivering(inputId, taskId) -- 2928
-		InputInbox.markDelivered(inputId, messageId) -- 2928
-	end -- 2928
-	followup.activeRuns[sessionId] = taskId -- 2929
-	Tools.setTaskStatus(taskId, "RUNNING") -- 2930
-	setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 2931
-	upsertStep( -- 2932
-		session.id, -- 2932
-		taskId, -- 2932
-		1, -- 2932
-		"local_agent_message", -- 2932
-		{status = "RUNNING", reason = config.name .. " · full permissions", params = {provider = config.provider, configId = config.id}, result = {events = {}, transcript = ""}} -- 2932
-	) -- 2932
-	emitAgentSessionPatch( -- 2938
-		session.id, -- 2938
-		{ -- 2938
-			session = getSessionItem(session.id), -- 2939
-			message = getMessageItem(messageId), -- 2940
-			step = getStepItem(session.id, taskId, 1) -- 2941
-		} -- 2941
-	) -- 2941
-	local events = {} -- 2943
-	local transcript = "" -- 2944
-	local assistant = "" -- 2945
-	local lastFlush = 0 -- 2946
-	local function flush(force) -- 2947
-		if force == nil then -- 2947
-			force = false -- 2947
-		end -- 2947
-		if not force and App.runningTime - lastFlush < 0.075 then -- 2947
-			return -- 2948
-		end -- 2948
-		lastFlush = App.runningTime -- 2949
-		if #events > 400 then -- 2949
-			events = __TS__ArraySlice(events, #events - 400) -- 2950
-		end -- 2950
-		if #transcript > 1024 * 1024 then -- 2950
-			transcript = __TS__StringSlice(transcript, #transcript - 1024 * 1024) -- 2951
-		end -- 2951
-		upsertStep( -- 2952
-			session.id, -- 2952
-			taskId, -- 2952
-			1, -- 2952
-			"local_agent_message", -- 2952
-			{status = "RUNNING", reason = config.name .. " · full permissions", result = {provider = config.provider, events = events, transcript = transcript}} -- 2952
-		) -- 2952
-		local message -- 2957
-		if assistant ~= "" then -- 2957
-			local assistantId = upsertAssistantMessage(session.id, taskId, assistant) -- 2959
-			message = getMessageItem(assistantId) -- 2960
-		end -- 2960
-		emitAgentSessionPatch( -- 2962
-			session.id, -- 2962
-			__TS__ObjectAssign( -- 2962
-				{step = getStepItem(session.id, taskId, 1)}, -- 2962
-				message and ({message = message}) or ({}) -- 2962
-			) -- 2962
-		) -- 2962
-	end -- 2947
-	local completedSynchronously = false -- 2964
-	local control = LocalAgent.run( -- 2965
-		session.id, -- 2965
-		config, -- 2965
-		session.projectRoot, -- 2965
-		normalizedPrompt, -- 2965
-		function(event) -- 2965
-			local text = sanitizeUTF8(event.text) -- 2966
-			if text == "" then -- 2966
-				return -- 2967
-			end -- 2967
-			local previous = #events > 0 and events[#events] or nil -- 2968
-			if previous and previous.kind == event.kind and previous.text == text then -- 2968
-				return -- 2969
-			end -- 2969
-			events[#events + 1] = {kind = event.kind, text = text} -- 2970
-			transcript = transcript .. ((event.kind .. ": ") .. text) .. "\n" -- 2971
-			if event.kind == "assistant" then -- 2971
-				assistant = text -- 2972
-			end -- 2972
-			flush(false) -- 2973
-		end, -- 2965
-		function(result) -- 2974
-			completedSynchronously = true -- 2975
-			flush(true) -- 2976
-			__TS__Delete(activeLocalAgentControls, taskId) -- 2977
-			local status = result.stopped and "STOPPED" or (result.success and "DONE" or "FAILED") -- 2978
-			Tools.setTaskStatus(taskId, status) -- 2979
-			setSessionState(session.id, status, taskId, status) -- 2980
-			upsertStep( -- 2981
-				session.id, -- 2981
-				taskId, -- 2981
-				1, -- 2981
-				"local_agent_message", -- 2981
-				{status = status, reason = config.name .. " · full permissions", result = { -- 2981
-					provider = config.provider, -- 2984
-					events = events, -- 2984
-					transcript = transcript, -- 2984
-					exitCode = result.exitCode, -- 2984
-					resumeId = result.resumeId, -- 2984
-					message = result.message -- 2984
-				}} -- 2984
-			) -- 2984
-			emitAgentSessionPatch( -- 2986
-				session.id, -- 2986
-				{ -- 2986
-					session = getSessionItem(session.id), -- 2986
-					step = getStepItem(session.id, taskId, 1) -- 2986
-				} -- 2986
-			) -- 2986
-			followup.settle(sessionId, taskId, result.success and not result.stopped) -- 2987
-		end -- 2974
-	) -- 2974
-	if not completedSynchronously then -- 2974
-		activeLocalAgentControls[taskId] = control -- 2989
-	end -- 2989
-	return {success = true, sessionId = session.id, taskId = taskId} -- 2990
-end -- 2990
-function startPromptTask(session, normalizedPrompt, existingUserMessageId, disabledAgentTools, options) -- 3063
-	if disabledAgentTools == nil then -- 3063
-		disabledAgentTools = {} -- 3067
-	end -- 3067
-	local taskWorkMode = session.kind == "main" and (options and options.workMode or session.workMode) or "code" -- 3070
-	if isProjectTaskAdmissionClosed(session.projectRoot) then -- 3070
-		return {success = false, message = "project task admission is closed"} -- 3071
-	end -- 3071
-	local llmConfigRes = options and options.llmConfig and ({success = true, config = options.llmConfig}) or getLLMConfig(options and options.llmConfigId) -- 3072
-	if not llmConfigRes.success then -- 3072
-		return {success = false, message = llmConfigRes.message} -- 3076
-	end -- 3076
-	local llmConfig = llmConfigRes.config -- 3078
-	local llmConfigValidation = validateAgentLLMConfig(llmConfig) -- 3079
-	if not llmConfigValidation.success then -- 3079
-		return llmConfigValidation -- 3081
-	end -- 3081
-	local taskRes = (options and options.existingTaskId) ~= nil and ({success = true, taskId = options.existingTaskId}) or Tools.createTask(normalizedPrompt, taskWorkMode) -- 3083
-	if not taskRes.success then -- 3083
-		return {success = false, message = taskRes.message} -- 3086
-	end -- 3086
-	if session.currentTaskStatus == "STOPPED" or session.currentTaskStatus == "FAILED" then -- 3086
-		removeContinuableTaskSummary(session) -- 3088
-	end -- 3088
-	local taskId = taskRes.taskId -- 3090
-	if (options and options.inputId) ~= nil then -- 3090
-		InputInbox.markDelivering(options.inputId, taskId) -- 3091
-	end -- 3091
-	followup.activeRuns[session.id] = taskId -- 3092
-	local ____temp_190 -- 3093
-	if (options and options.existingTaskId) == nil then -- 3093
-		____temp_190 = session.currentTaskId -- 3093
-	else -- 3093
-		____temp_190 = nil -- 3093
-	end -- 3093
-	local previousTaskId = ____temp_190 -- 3093
-	local useChineseResponse = getDefaultUseChineseResponse() -- 3094
-	local promptMessageId -- 3095
-	if existingUserMessageId ~= nil then -- 3095
-		updateUserMessageForTask(existingUserMessageId, normalizedPrompt, taskId) -- 3097
-		promptMessageId = existingUserMessageId -- 3098
-	elseif (options and options.resumeConversation) ~= true and (options and options.persistUserMessage) ~= false then -- 3098
-		promptMessageId = insertMessage( -- 3100
-			session.id, -- 3100
-			"user", -- 3100
-			normalizedPrompt, -- 3100
-			taskId, -- 3100
-			options and options.displayContent -- 3100
-		) -- 3100
-	end -- 3100
-	if (options and options.inputId) ~= nil and promptMessageId ~= nil then -- 3100
-		if DB:exec("UPDATE agent.AgentSessionInput SET message_id=? WHERE id=?", {promptMessageId, options.inputId}) < 0 then -- 3100
-			error( -- 3103
-				__TS__New(Error, "failed to link input display"), -- 3103
-				0 -- 3103
-			) -- 3103
-		end -- 3103
-		if normalizedPrompt == "/clear" or normalizedPrompt == "/compact" then -- 3103
-			InputInbox.markDelivered(options.inputId, promptMessageId) -- 3104
-		end -- 3104
+	local boundedMaxSteps = type(maxSteps) == "number" and maxSteps >= 1 and maxSteps <= AgentConfig.AGENT_DEFAULTS.maxSteps and math.floor(maxSteps) or nil -- 2927
+	return startPromptTask( -- 2928
+		session, -- 2928
+		normalizedPrompt, -- 2928
+		nil, -- 2928
+		normalizeDisabledAgentTools(disabledAgentTools), -- 2928
+		{ -- 2928
+			workMode = nextWorkMode, -- 2928
+			llmConfigId = llmConfigId, -- 2928
+			llmConfig = llmConfig, -- 2928
+			maxSteps = boundedMaxSteps, -- 2928
+			inputId = inputId -- 2928
+		} -- 2928
+	) -- 2928
+end -- 2928
+function startLocalPrompt(sessionId, prompt, localAgentConfigId, inputId) -- 2931
+	local session = getSessionItem(sessionId) -- 2932
+	if not session then -- 2932
+		return {success = false, message = "session not found"} -- 2933
+	end -- 2933
+	if session.kind ~= "main" then -- 2933
+		return {success = false, message = "local Agent only supports main sessions"} -- 2934
+	end -- 2934
+	if getPendingQuestionnaire(sessionId) then -- 2934
+		return {success = false, message = "complete the pending questionnaire before sending another prompt"} -- 2935
+	end -- 2935
+	if session.currentTaskStatus == "RUNNING" then -- 2935
+		return {success = false, message = "session task is still running"} -- 2936
+	end -- 2936
+	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 2937
+	if normalizedPrompt == "" then -- 2937
+		return {success = false, message = "prompt is empty"} -- 2938
+	end -- 2938
+	local config = LocalAgent.getConfig(localAgentConfigId) -- 2939
+	if not config then -- 2939
+		return {success = false, message = "local Agent config not found"} -- 2940
+	end -- 2940
+	if not config.verifiedAt then -- 2940
+		return {success = false, message = "local Agent config is not verified"} -- 2941
+	end -- 2941
+	local taskRes = Tools.createTask(normalizedPrompt, "code") -- 2942
+	if not taskRes.success then -- 2942
+		return taskRes -- 2943
+	end -- 2943
+	local taskId = taskRes.taskId -- 2944
+	local messageId = insertMessage(session.id, "user", normalizedPrompt, taskId) -- 2945
+	if inputId ~= nil then -- 2945
+		InputInbox.markDelivering(inputId, taskId) -- 2946
+		InputInbox.markDelivered(inputId, messageId) -- 2946
+	end -- 2946
+	followup.activeRuns[sessionId] = taskId -- 2947
+	Tools.setTaskStatus(taskId, "RUNNING") -- 2948
+	setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 2949
+	upsertStep( -- 2950
+		session.id, -- 2950
+		taskId, -- 2950
+		1, -- 2950
+		"local_agent_message", -- 2950
+		{status = "RUNNING", reason = config.name .. " · full permissions", params = {provider = config.provider, configId = config.id}, result = {events = {}, transcript = ""}} -- 2950
+	) -- 2950
+	emitAgentSessionPatch( -- 2956
+		session.id, -- 2956
+		{ -- 2956
+			session = getSessionItem(session.id), -- 2957
+			message = getMessageItem(messageId), -- 2958
+			step = getStepItem(session.id, taskId, 1) -- 2959
+		} -- 2959
+	) -- 2959
+	local events = {} -- 2961
+	local transcript = "" -- 2962
+	local assistant = "" -- 2963
+	local lastFlush = 0 -- 2964
+	local function flush(force) -- 2965
+		if force == nil then -- 2965
+			force = false -- 2965
+		end -- 2965
+		if not force and App.runningTime - lastFlush < 0.075 then -- 2965
+			return -- 2966
+		end -- 2966
+		lastFlush = App.runningTime -- 2967
+		if #events > 400 then -- 2967
+			events = __TS__ArraySlice(events, #events - 400) -- 2968
+		end -- 2968
+		if #transcript > 1024 * 1024 then -- 2968
+			transcript = __TS__StringSlice(transcript, #transcript - 1024 * 1024) -- 2969
+		end -- 2969
+		upsertStep( -- 2970
+			session.id, -- 2970
+			taskId, -- 2970
+			1, -- 2970
+			"local_agent_message", -- 2970
+			{status = "RUNNING", reason = config.name .. " · full permissions", result = {provider = config.provider, events = events, transcript = transcript}} -- 2970
+		) -- 2970
+		local message -- 2975
+		if assistant ~= "" then -- 2975
+			local assistantId = upsertAssistantMessage(session.id, taskId, assistant) -- 2977
+			message = getMessageItem(assistantId) -- 2978
+		end -- 2978
+		emitAgentSessionPatch( -- 2980
+			session.id, -- 2980
+			__TS__ObjectAssign( -- 2980
+				{step = getStepItem(session.id, taskId, 1)}, -- 2980
+				message and ({message = message}) or ({}) -- 2980
+			) -- 2980
+		) -- 2980
+	end -- 2965
+	local completedSynchronously = false -- 2982
+	local control = LocalAgent.run( -- 2983
+		session.id, -- 2983
+		config, -- 2983
+		session.projectRoot, -- 2983
+		normalizedPrompt, -- 2983
+		function(event) -- 2983
+			local text = sanitizeUTF8(event.text) -- 2984
+			if text == "" then -- 2984
+				return -- 2985
+			end -- 2985
+			local previous = #events > 0 and events[#events] or nil -- 2986
+			if previous and previous.kind == event.kind and previous.text == text then -- 2986
+				return -- 2987
+			end -- 2987
+			events[#events + 1] = {kind = event.kind, text = text} -- 2988
+			transcript = transcript .. ((event.kind .. ": ") .. text) .. "\n" -- 2989
+			if event.kind == "assistant" then -- 2989
+				assistant = text -- 2990
+			end -- 2990
+			flush(false) -- 2991
+		end, -- 2983
+		function(result) -- 2992
+			completedSynchronously = true -- 2993
+			flush(true) -- 2994
+			__TS__Delete(activeLocalAgentControls, taskId) -- 2995
+			local status = result.stopped and "STOPPED" or (result.success and "DONE" or "FAILED") -- 2996
+			Tools.setTaskStatus(taskId, status) -- 2997
+			setSessionState(session.id, status, taskId, status) -- 2998
+			upsertStep( -- 2999
+				session.id, -- 2999
+				taskId, -- 2999
+				1, -- 2999
+				"local_agent_message", -- 2999
+				{status = status, reason = config.name .. " · full permissions", result = { -- 2999
+					provider = config.provider, -- 3002
+					events = events, -- 3002
+					transcript = transcript, -- 3002
+					exitCode = result.exitCode, -- 3002
+					resumeId = result.resumeId, -- 3002
+					message = result.message -- 3002
+				}} -- 3002
+			) -- 3002
+			emitAgentSessionPatch( -- 3004
+				session.id, -- 3004
+				{ -- 3004
+					session = getSessionItem(session.id), -- 3004
+					step = getStepItem(session.id, taskId, 1) -- 3004
+				} -- 3004
+			) -- 3004
+			followup.settle(sessionId, taskId, result.success and not result.stopped) -- 3005
+		end -- 2992
+	) -- 2992
+	if not completedSynchronously then -- 2992
+		activeLocalAgentControls[taskId] = control -- 3007
+	end -- 3007
+	return {success = true, sessionId = session.id, taskId = taskId} -- 3008
+end -- 3008
+function startPromptTask(session, normalizedPrompt, existingUserMessageId, disabledAgentTools, options) -- 3081
+	if disabledAgentTools == nil then -- 3081
+		disabledAgentTools = {} -- 3085
+	end -- 3085
+	local taskWorkMode = session.kind == "main" and (options and options.workMode or session.workMode) or "code" -- 3088
+	if isProjectTaskAdmissionClosed(session.projectRoot) then -- 3088
+		return {success = false, message = "project task admission is closed"} -- 3089
+	end -- 3089
+	local llmConfigRes = options and options.llmConfig and ({success = true, config = options.llmConfig}) or getLLMConfig(options and options.llmConfigId) -- 3090
+	if not llmConfigRes.success then -- 3090
+		return {success = false, message = llmConfigRes.message} -- 3094
+	end -- 3094
+	local llmConfig = llmConfigRes.config -- 3096
+	local llmConfigValidation = validateAgentLLMConfig(llmConfig) -- 3097
+	if not llmConfigValidation.success then -- 3097
+		return llmConfigValidation -- 3099
+	end -- 3099
+	local taskRes = (options and options.existingTaskId) ~= nil and ({success = true, taskId = options.existingTaskId}) or Tools.createTask(normalizedPrompt, taskWorkMode) -- 3101
+	if not taskRes.success then -- 3101
+		return {success = false, message = taskRes.message} -- 3104
 	end -- 3104
-	local stopToken = {stopped = false} -- 3106
-	activeStopTokens[taskId] = stopToken -- 3107
-	setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 3108
-	emitAgentSessionPatch( -- 3112
-		session.id, -- 3112
-		__TS__ObjectAssign( -- 3112
-			{session = getSessionItem(session.id)}, -- 3112
-			promptMessageId ~= nil and ({message = getMessageItem(promptMessageId)}) or ({}) -- 3114
-		) -- 3114
-	) -- 3114
-	if previousTaskId and previousTaskId ~= taskId then -- 3114
-		if session.kind == "main" then -- 3114
-			for ____, item in ipairs(handoffs:list(session.projectRoot, session.memoryScope)) do -- 3119
-				handoffs:timelinePublished(session, item) -- 3120
-			end -- 3120
-		end -- 3120
-		cleanupTaskHeavyData(previousTaskId) -- 3123
-	end -- 3123
-	activePromptRuns = activePromptRuns + 1 -- 3125
-	local ____runCodingAgent_226 = runCodingAgent -- 3126
-	local ____normalizedPrompt_216 = normalizedPrompt -- 3127
-	local ____temp_217 = options and options.inputId -- 3128
-	local ____temp_218 = { -- 3129
-		pending = function() return __TS__ArrayMap( -- 3130
-			__TS__ArrayFilter( -- 3130
-				InputInbox.listInputs(session.id), -- 3130
-				function(____, item) return item.delivery == "steer" and not item.held and item.status == "pending" end -- 3130
-			), -- 3130
-			function(____, item) return {id = item.id, content = item.content} end -- 3130
-		) end, -- 3130
-		delivered = function(id, step) return followup.delivered(session.id, taskId, id, step) end -- 3131
-	} -- 3131
-	local ____temp_219 = session.kind == "main" and ({ -- 3133
-		pending = function() return handoffs:pending(session) end, -- 3134
-		delivered = function(____, id) -- 3135
-			if not handoffs:mark(session, id, "model") then -- 3135
-				error( -- 3136
-					__TS__New(Error, "failed to acknowledge sub-agent handoff"), -- 3136
-					0 -- 3136
-				) -- 3136
-			end -- 3136
-		end -- 3135
-	}) or nil -- 3135
-	local ____temp_220 = options and options.resumeConversation -- 3139
-	local ____temp_221 = (options and options.existingTaskId) ~= nil -- 3140
-	local ____temp_222 = options and options.initialStep -- 3141
-	local ____temp_223 = options and options.initialAgentStepCount -- 3142
-	local ____temp_211 -- 3143
-	if (options and options.existingTaskId) ~= nil then -- 3143
-		____temp_211 = getInitialTokenUsage(session) -- 3143
-	else -- 3143
-		____temp_211 = nil -- 3143
-	end -- 3143
-	____runCodingAgent_226( -- 3126
-		{ -- 3126
-			prompt = ____normalizedPrompt_216, -- 3127
-			inputId = ____temp_217, -- 3128
-			inputSource = ____temp_218, -- 3129
-			handoffSource = ____temp_219, -- 3133
-			resumeConversation = ____temp_220, -- 3139
-			resumeTask = ____temp_221, -- 3140
-			initialStep = ____temp_222, -- 3141
-			initialAgentStepCount = ____temp_223, -- 3142
-			initialTokenUsage = ____temp_211, -- 3143
-			workDir = session.projectRoot, -- 3144
-			useChineseResponse = useChineseResponse, -- 3145
-			taskId = taskId, -- 3146
-			sessionId = session.id, -- 3147
-			memoryScope = session.memoryScope, -- 3148
-			role = session.kind, -- 3149
-			maxSteps = options and options.maxSteps, -- 3150
-			disabledAgentTools = disabledAgentTools, -- 3151
-			workMode = session.kind == "main" and (options and options.workMode or session.workMode) or "code", -- 3152
-			llmConfig = llmConfig, -- 3153
-			spawnSubAgent = session.kind == "main" and (function(request) return spawnSubAgentSession(__TS__ObjectAssign({}, request, {llmConfig = llmConfig})) end) or nil, -- 3154
-			listSubAgents = session.kind == "main" and ____exports.listRunningSubAgents or nil, -- 3157
-			publishQuestionnaire = session.kind == "main" and publishQuestionnaire or nil, -- 3160
-			stopToken = stopToken, -- 3161
-			onEvent = function(____, event) return applyEvent(session.id, event) end -- 3162
-		}, -- 3162
-		function(result) -- 3163
-			return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 3163
-				local ____hasReturned, ____returnValue -- 3163
-				local ____try = __TS__AsyncAwaiter(function() -- 3163
-					local nextSession = getSessionItem(session.id) -- 3165
-					if nextSession and nextSession.kind == "sub" then -- 3165
-						if __TS__StringTrim(normalizedPrompt) == "/clear" then -- 3165
-							local stopped = stopClearedSubSession(nextSession, taskId) -- 3168
-							if not stopped.success then -- 3168
-								Log( -- 3170
-									"Warn", -- 3170
-									(("[AgentSession] sub session clear stop failed session=" .. tostring(nextSession.id)) .. " error=") .. stopped.message -- 3170
-								) -- 3170
-								emitAgentSessionPatch( -- 3171
-									session.id, -- 3171
-									{session = getSessionItem(session.id)} -- 3171
-								) -- 3171
-							end -- 3171
-							__TS__Delete(activeStopTokens, taskId) -- 3175
-							____hasReturned = true -- 3176
-							return -- 3176
-						end -- 3176
-						setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 3178
-						emitAgentSessionPatch( -- 3179
-							session.id, -- 3179
-							{session = getSessionItem(session.id)} -- 3179
-						) -- 3179
-						local finalized = __TS__Await(finalizeSubSession( -- 3182
-							nextSession, -- 3183
-							taskId, -- 3184
-							result.success, -- 3185
-							result.message, -- 3186
-							result.completion, -- 3187
-							(options and options.forceSubAgentHandoff) == true, -- 3188
-							stopToken.stopped == true -- 3189
-						)) -- 3189
-						if not finalized.success then -- 3189
-							Log( -- 3192
-								"Warn", -- 3192
-								(("[AgentSession] sub session finalize failed session=" .. tostring(nextSession.id)) .. " error=") .. finalized.message -- 3192
-							) -- 3192
-						end -- 3192
-						local finalizedSession = getSessionItem(session.id) -- 3194
-						if finalizedSession then -- 3194
-							local stopped = stopToken.stopped == true -- 3196
-							local finalStatus = result.success and finalized.success and "DONE" or (stopped and "STOPPED" or "FAILED") -- 3197
-							setSessionState(session.id, finalStatus, taskId, finalStatus) -- 3200
-							emitAgentSessionPatch( -- 3201
-								session.id, -- 3201
-								{session = getSessionItem(session.id)} -- 3201
-							) -- 3201
-						end -- 3201
-						__TS__Delete(activeStopTokens, taskId) -- 3205
-						__TS__Delete(finalizingSubSessionTaskIds, taskId) -- 3206
-					end -- 3206
-					local fallbackSession = getSessionItem(session.id) -- 3208
-					if not result.success and (not nextSession or nextSession.kind ~= "sub") and fallbackSession ~= nil and fallbackSession.currentTaskId == result.taskId and fallbackSession.currentTaskStatus == "RUNNING" then -- 3208
-						applyEvent(session.id, { -- 3214
-							type = "task_finished", -- 3215
-							sessionId = session.id, -- 3216
-							taskId = result.taskId, -- 3217
-							success = false, -- 3218
-							message = result.message, -- 3219
-							steps = result.steps -- 3220
-						}) -- 3220
-					end -- 3220
-				end) -- 3220
-				____try = ____try.finally( -- 3220
-					____try, -- 3220
-					function() -- 3220
-						return __TS__AsyncAwaiter(function() -- 3220
-							activePromptRuns = activePromptRuns - 1 -- 3224
-							followup.settle(session.id, taskId, result.success and not result.waitingForUser and not stopToken.stopped) -- 3225
-						end) -- 3225
-					end -- 3225
-				) -- 3225
-				__TS__Await(____try) -- 3164
-				if ____hasReturned then -- 3164
-					return ____awaiter_resolve(nil, ____returnValue) -- 3164
-				end -- 3164
-			end) -- 3164
-		end -- 3163
-	) -- 3163
-	return {success = true, sessionId = session.id, taskId = taskId} -- 3228
-end -- 3228
-function buildQuestionnaireFeedbackDisplay(questionnaire, answers) -- 3382
-	local lines = {} -- 3383
-	do -- 3383
-		local i = 0 -- 3384
-		while i < #questionnaire.schema.questions do -- 3384
-			local question = questionnaire.schema.questions[i + 1] -- 3385
-			local answer = __TS__ArrayFind( -- 3386
-				answers, -- 3386
-				function(____, item) return item.questionId == question.id end -- 3386
-			) -- 3386
-			local answerText = "已跳过" -- 3387
-			if answer and answer.status == "answered" then -- 3387
-				local parts = {} -- 3389
-				do -- 3389
-					local j = 0 -- 3390
-					while j < #(answer.selectedOptionIds or ({})) do -- 3390
-						local optionId = (answer.selectedOptionIds or ({}))[j + 1] -- 3391
-						local option = __TS__ArrayFind( -- 3392
-							question.options or ({}), -- 3392
-							function(____, item) return item.id == optionId end -- 3392
-						) -- 3392
-						if option then -- 3392
-							parts[#parts + 1] = option.label -- 3393
-						end -- 3393
-						j = j + 1 -- 3390
-					end -- 3390
-				end -- 3390
-				if answer.otherText then -- 3390
-					parts[#parts + 1] = answer.otherText -- 3395
-				end -- 3395
-				if answer.text then -- 3395
-					parts[#parts + 1] = answer.text -- 3396
-				end -- 3396
-				answerText = #parts > 0 and table.concat(parts, "、") or "未填写" -- 3397
-			end -- 3397
-			lines[#lines + 1] = (question.prompt .. "\n") .. answerText -- 3399
-			i = i + 1 -- 3384
-		end -- 3384
-	end -- 3384
-	return table.concat(lines, "\n\n") -- 3401
-end -- 3401
-function ____exports.listRunningSubAgents(request) -- 3688
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 3688
-		local session = getSessionItem(request.sessionId) -- 3696
-		if not session and request.projectRoot and request.projectRoot ~= "" then -- 3696
-			session = getLatestMainSessionByProjectRoot(request.projectRoot) -- 3698
-		end -- 3698
-		if not session then -- 3698
-			return ____awaiter_resolve(nil, {success = false, message = "session not found"}) -- 3698
-		end -- 3698
-		local rootSession = getRootSessionItem(session.id) -- 3703
-		if not rootSession then -- 3703
-			return ____awaiter_resolve(nil, {success = false, message = "root session not found"}) -- 3703
-		end -- 3703
-		local requestedStatus = __TS__StringTrim(sanitizeUTF8(toStr(request.status))) -- 3707
-		local status = requestedStatus ~= "" and requestedStatus or "active_or_recent" -- 3708
-		local limit = math.max( -- 3709
-			1, -- 3709
-			math.floor(tonumber(request.limit) or 5) -- 3709
-		) -- 3709
-		local offset = math.max( -- 3710
-			0, -- 3710
-			math.floor(tonumber(request.offset) or 0) -- 3710
-		) -- 3710
-		local query = __TS__StringTrim(sanitizeUTF8(toStr(request.query))) -- 3711
-		local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE root_session_id = ? AND kind = 'sub'\n\t\tORDER BY id ASC", {rootSession.id}) or ({}) -- 3712
-		local runningSessions = {} -- 3719
-		do -- 3719
-			local i = 0 -- 3720
-			while i < #rows do -- 3720
-				do -- 3720
-					local current = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 3721
-					if current.currentTaskStatus ~= "RUNNING" then -- 3721
-						goto __continue690 -- 3723
-					end -- 3723
-					local spawnInfo = getSessionSpawnInfo(current) -- 3725
-					runningSessions[#runningSessions + 1] = { -- 3726
-						sessionId = current.id, -- 3727
-						title = current.title, -- 3728
-						parentSessionId = current.parentSessionId, -- 3729
-						rootSessionId = current.rootSessionId, -- 3730
-						status = "RUNNING", -- 3731
-						currentTaskId = current.currentTaskId, -- 3732
-						currentTaskStatus = current.currentTaskStatus or current.status, -- 3733
-						goal = spawnInfo and spawnInfo.goal, -- 3734
-						expectedOutput = spawnInfo and spawnInfo.expectedOutput, -- 3735
-						filesHint = spawnInfo and spawnInfo.filesHint, -- 3736
-						createdAt = current.createdAt, -- 3737
-						updatedAt = current.updatedAt -- 3738
-					} -- 3738
-				end -- 3738
-				::__continue690:: -- 3738
-				i = i + 1 -- 3720
-			end -- 3720
-		end -- 3720
-		local completedRecords = listSubAgentResultRecords(rootSession.projectRoot, rootSession.id) -- 3741
-		local completedSessions = __TS__ArrayMap( -- 3742
-			completedRecords, -- 3742
-			function(____, record) return { -- 3742
-				sessionId = record.sessionId, -- 3743
-				title = record.title, -- 3744
-				parentSessionId = record.parentSessionId, -- 3745
-				rootSessionId = record.rootSessionId, -- 3746
-				status = record.status, -- 3747
-				goal = record.goal, -- 3748
-				expectedOutput = record.expectedOutput, -- 3749
-				filesHint = record.filesHint, -- 3750
-				summary = readSubAgentResultSummary(rootSession.projectRoot, record.resultFilePath), -- 3751
-				success = record.success, -- 3752
-				cleared = record.cleared, -- 3753
-				resultFilePath = record.resultFilePath, -- 3754
-				artifactDir = record.artifactDir, -- 3755
-				finishedAt = record.finishedAt, -- 3756
-				createdAt = record.createdAtTs, -- 3757
-				updatedAt = record.finishedAtTs -- 3758
-			} end -- 3758
-		) -- 3758
-		local merged = {} -- 3760
-		if status == "running" then -- 3760
-			merged = runningSessions -- 3762
-		elseif status == "done" then -- 3762
-			merged = __TS__ArrayFilter( -- 3764
-				completedSessions, -- 3764
-				function(____, item) return item.status == "DONE" end -- 3764
-			) -- 3764
-		elseif status == "failed" then -- 3764
-			merged = __TS__ArrayFilter( -- 3766
-				completedSessions, -- 3766
-				function(____, item) return item.status == "FAILED" end -- 3766
-			) -- 3766
-		elseif status == "stopped" then -- 3766
-			merged = __TS__ArrayFilter( -- 3768
-				completedSessions, -- 3768
-				function(____, item) return item.status == "STOPPED" end -- 3768
-			) -- 3768
-		elseif status == "all" then -- 3768
-			merged = __TS__ArrayConcat(runningSessions, completedSessions) -- 3770
-		else -- 3770
-			local runningKeys = {} -- 3772
-			do -- 3772
-				local i = 0 -- 3773
-				while i < #runningSessions do -- 3773
-					runningKeys[getSubAgentDisplayKey(runningSessions[i + 1])] = true -- 3774
-					i = i + 1 -- 3773
-				end -- 3773
-			end -- 3773
-			local latestCompletedByKey = {} -- 3776
-			do -- 3776
-				local i = 0 -- 3777
-				while i < #completedSessions do -- 3777
-					do -- 3777
-						local item = completedSessions[i + 1] -- 3778
-						local key = getSubAgentDisplayKey(item) -- 3779
-						if runningKeys[key] then -- 3779
-							goto __continue705 -- 3781
-						end -- 3781
-						local current = latestCompletedByKey[key] -- 3783
-						if current == nil or item.updatedAt > current.updatedAt then -- 3783
-							latestCompletedByKey[key] = item -- 3785
-						end -- 3785
-					end -- 3785
-					::__continue705:: -- 3785
-					i = i + 1 -- 3777
-				end -- 3777
-			end -- 3777
-			local latestCompleted = {} -- 3788
-			for ____, item in pairs(latestCompletedByKey) do -- 3789
-				latestCompleted[#latestCompleted + 1] = item -- 3790
-			end -- 3790
-			merged = __TS__ArrayConcat(runningSessions, latestCompleted) -- 3792
-		end -- 3792
-		if query ~= "" then -- 3792
-			merged = __TS__ArrayFilter( -- 3795
-				merged, -- 3795
-				function(____, item) return containsNormalizedText(item.title, query) or containsNormalizedText(item.goal or "", query) or containsNormalizedText(item.summary or "", query) end -- 3795
-			) -- 3795
-		end -- 3795
-		__TS__ArraySort( -- 3801
-			merged, -- 3801
-			function(____, a, b) -- 3801
-				if a.status == "RUNNING" and b.status ~= "RUNNING" then -- 3801
-					return -1 -- 3802
-				end -- 3802
-				if a.status ~= "RUNNING" and b.status == "RUNNING" then -- 3802
-					return 1 -- 3803
-				end -- 3803
-				if a.status == "RUNNING" or b.status == "RUNNING" then -- 3803
-					return a.updatedAt > b.updatedAt and -1 or (a.updatedAt < b.updatedAt and 1 or 0) -- 3805
-				end -- 3805
-				return a.updatedAt > b.updatedAt and -1 or (a.updatedAt < b.updatedAt and 1 or 0) -- 3807
-			end -- 3801
-		) -- 3801
-		local paged = __TS__ArraySlice(merged, offset, offset + limit) -- 3809
-		return ____awaiter_resolve(nil, { -- 3809
-			success = true, -- 3811
-			rootSessionId = rootSession.id, -- 3812
-			maxConcurrent = MAX_CONCURRENT_SUB_AGENTS, -- 3813
-			status = status, -- 3814
-			limit = limit, -- 3815
-			offset = offset, -- 3816
-			hasMore = offset + limit < #merged, -- 3817
-			sessions = paged -- 3818
-		}) -- 3818
-	end) -- 3818
-end -- 3688
+	if session.currentTaskStatus == "STOPPED" or session.currentTaskStatus == "FAILED" then -- 3104
+		removeContinuableTaskSummary(session) -- 3106
+	end -- 3106
+	local taskId = taskRes.taskId -- 3108
+	if (options and options.inputId) ~= nil then -- 3108
+		InputInbox.markDelivering(options.inputId, taskId) -- 3109
+	end -- 3109
+	followup.activeRuns[session.id] = taskId -- 3110
+	local ____temp_190 -- 3111
+	if (options and options.existingTaskId) == nil then -- 3111
+		____temp_190 = session.currentTaskId -- 3111
+	else -- 3111
+		____temp_190 = nil -- 3111
+	end -- 3111
+	local previousTaskId = ____temp_190 -- 3111
+	local useChineseResponse = getDefaultUseChineseResponse() -- 3112
+	local promptMessageId -- 3113
+	if existingUserMessageId ~= nil then -- 3113
+		updateUserMessageForTask(existingUserMessageId, normalizedPrompt, taskId) -- 3115
+		promptMessageId = existingUserMessageId -- 3116
+	elseif (options and options.resumeConversation) ~= true and (options and options.persistUserMessage) ~= false then -- 3116
+		promptMessageId = insertMessage( -- 3118
+			session.id, -- 3118
+			"user", -- 3118
+			normalizedPrompt, -- 3118
+			taskId, -- 3118
+			options and options.displayContent -- 3118
+		) -- 3118
+	end -- 3118
+	if (options and options.inputId) ~= nil and promptMessageId ~= nil then -- 3118
+		if DB:exec("UPDATE agent.AgentSessionInput SET message_id=? WHERE id=?", {promptMessageId, options.inputId}) < 0 then -- 3118
+			error( -- 3121
+				__TS__New(Error, "failed to link input display"), -- 3121
+				0 -- 3121
+			) -- 3121
+		end -- 3121
+		if normalizedPrompt == "/clear" or normalizedPrompt == "/compact" then -- 3121
+			InputInbox.markDelivered(options.inputId, promptMessageId) -- 3122
+		end -- 3122
+	end -- 3122
+	local stopToken = {stopped = false} -- 3124
+	activeStopTokens[taskId] = stopToken -- 3125
+	setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 3126
+	emitAgentSessionPatch( -- 3130
+		session.id, -- 3130
+		__TS__ObjectAssign( -- 3130
+			{session = getSessionItem(session.id)}, -- 3130
+			promptMessageId ~= nil and ({message = getMessageItem(promptMessageId)}) or ({}) -- 3132
+		) -- 3132
+	) -- 3132
+	if previousTaskId and previousTaskId ~= taskId then -- 3132
+		if session.kind == "main" then -- 3132
+			for ____, item in ipairs(handoffs:list(session.projectRoot, session.memoryScope)) do -- 3137
+				handoffs:timelinePublished(session, item) -- 3138
+			end -- 3138
+		end -- 3138
+		cleanupTaskHeavyData(previousTaskId) -- 3141
+	end -- 3141
+	activePromptRuns = activePromptRuns + 1 -- 3143
+	local ____runCodingAgent_226 = runCodingAgent -- 3144
+	local ____normalizedPrompt_216 = normalizedPrompt -- 3145
+	local ____temp_217 = options and options.inputId -- 3146
+	local ____temp_218 = { -- 3147
+		pending = function() return __TS__ArrayMap( -- 3148
+			__TS__ArrayFilter( -- 3148
+				InputInbox.listInputs(session.id), -- 3148
+				function(____, item) return item.delivery == "steer" and not item.held and item.status == "pending" end -- 3148
+			), -- 3148
+			function(____, item) return {id = item.id, content = item.content} end -- 3148
+		) end, -- 3148
+		delivered = function(id, step) return followup.delivered(session.id, taskId, id, step) end -- 3149
+	} -- 3149
+	local ____temp_219 = session.kind == "main" and ({ -- 3151
+		pending = function() return handoffs:pending(session) end, -- 3152
+		delivered = function(____, id) -- 3153
+			if not handoffs:mark(session, id, "model") then -- 3153
+				error( -- 3154
+					__TS__New(Error, "failed to acknowledge sub-agent handoff"), -- 3154
+					0 -- 3154
+				) -- 3154
+			end -- 3154
+		end -- 3153
+	}) or nil -- 3153
+	local ____temp_220 = options and options.resumeConversation -- 3157
+	local ____temp_221 = (options and options.existingTaskId) ~= nil -- 3158
+	local ____temp_222 = options and options.initialStep -- 3159
+	local ____temp_223 = options and options.initialAgentStepCount -- 3160
+	local ____temp_211 -- 3161
+	if (options and options.existingTaskId) ~= nil then -- 3161
+		____temp_211 = getInitialTokenUsage(session) -- 3161
+	else -- 3161
+		____temp_211 = nil -- 3161
+	end -- 3161
+	____runCodingAgent_226( -- 3144
+		{ -- 3144
+			prompt = ____normalizedPrompt_216, -- 3145
+			inputId = ____temp_217, -- 3146
+			inputSource = ____temp_218, -- 3147
+			handoffSource = ____temp_219, -- 3151
+			resumeConversation = ____temp_220, -- 3157
+			resumeTask = ____temp_221, -- 3158
+			initialStep = ____temp_222, -- 3159
+			initialAgentStepCount = ____temp_223, -- 3160
+			initialTokenUsage = ____temp_211, -- 3161
+			workDir = session.projectRoot, -- 3162
+			useChineseResponse = useChineseResponse, -- 3163
+			taskId = taskId, -- 3164
+			sessionId = session.id, -- 3165
+			memoryScope = session.memoryScope, -- 3166
+			role = session.kind, -- 3167
+			maxSteps = options and options.maxSteps, -- 3168
+			disabledAgentTools = disabledAgentTools, -- 3169
+			workMode = session.kind == "main" and (options and options.workMode or session.workMode) or "code", -- 3170
+			llmConfig = llmConfig, -- 3171
+			spawnSubAgent = session.kind == "main" and (function(request) return spawnSubAgentSession(__TS__ObjectAssign({}, request, {llmConfig = llmConfig})) end) or nil, -- 3172
+			listSubAgents = session.kind == "main" and ____exports.listRunningSubAgents or nil, -- 3175
+			publishQuestionnaire = session.kind == "main" and publishQuestionnaire or nil, -- 3178
+			stopToken = stopToken, -- 3179
+			onEvent = function(____, event) return applyEvent(session.id, event) end -- 3180
+		}, -- 3180
+		function(result) -- 3181
+			return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 3181
+				local ____hasReturned, ____returnValue -- 3181
+				local ____try = __TS__AsyncAwaiter(function() -- 3181
+					local nextSession = getSessionItem(session.id) -- 3183
+					if nextSession and nextSession.kind == "sub" then -- 3183
+						if __TS__StringTrim(normalizedPrompt) == "/clear" then -- 3183
+							local stopped = stopClearedSubSession(nextSession, taskId) -- 3186
+							if not stopped.success then -- 3186
+								Log( -- 3188
+									"Warn", -- 3188
+									(("[AgentSession] sub session clear stop failed session=" .. tostring(nextSession.id)) .. " error=") .. stopped.message -- 3188
+								) -- 3188
+								emitAgentSessionPatch( -- 3189
+									session.id, -- 3189
+									{session = getSessionItem(session.id)} -- 3189
+								) -- 3189
+							end -- 3189
+							__TS__Delete(activeStopTokens, taskId) -- 3193
+							____hasReturned = true -- 3194
+							return -- 3194
+						end -- 3194
+						setSessionState(session.id, "RUNNING", taskId, "RUNNING") -- 3196
+						emitAgentSessionPatch( -- 3197
+							session.id, -- 3197
+							{session = getSessionItem(session.id)} -- 3197
+						) -- 3197
+						local finalized = __TS__Await(finalizeSubSession( -- 3200
+							nextSession, -- 3201
+							taskId, -- 3202
+							result.success, -- 3203
+							result.message, -- 3204
+							result.completion, -- 3205
+							(options and options.forceSubAgentHandoff) == true, -- 3206
+							stopToken.stopped == true -- 3207
+						)) -- 3207
+						if not finalized.success then -- 3207
+							Log( -- 3210
+								"Warn", -- 3210
+								(("[AgentSession] sub session finalize failed session=" .. tostring(nextSession.id)) .. " error=") .. finalized.message -- 3210
+							) -- 3210
+						end -- 3210
+						local finalizedSession = getSessionItem(session.id) -- 3212
+						if finalizedSession then -- 3212
+							local stopped = stopToken.stopped == true -- 3214
+							local finalStatus = result.success and finalized.success and "DONE" or (stopped and "STOPPED" or "FAILED") -- 3215
+							setSessionState(session.id, finalStatus, taskId, finalStatus) -- 3218
+							emitAgentSessionPatch( -- 3219
+								session.id, -- 3219
+								{session = getSessionItem(session.id)} -- 3219
+							) -- 3219
+						end -- 3219
+						__TS__Delete(activeStopTokens, taskId) -- 3223
+						__TS__Delete(finalizingSubSessionTaskIds, taskId) -- 3224
+					end -- 3224
+					local fallbackSession = getSessionItem(session.id) -- 3226
+					if not result.success and (not nextSession or nextSession.kind ~= "sub") and fallbackSession ~= nil and fallbackSession.currentTaskId == result.taskId and fallbackSession.currentTaskStatus == "RUNNING" then -- 3226
+						applyEvent(session.id, { -- 3232
+							type = "task_finished", -- 3233
+							sessionId = session.id, -- 3234
+							taskId = result.taskId, -- 3235
+							success = false, -- 3236
+							message = result.message, -- 3237
+							steps = result.steps -- 3238
+						}) -- 3238
+					end -- 3238
+				end) -- 3238
+				____try = ____try.finally( -- 3238
+					____try, -- 3238
+					function() -- 3238
+						return __TS__AsyncAwaiter(function() -- 3238
+							activePromptRuns = activePromptRuns - 1 -- 3242
+							followup.settle(session.id, taskId, result.success and not result.waitingForUser and not stopToken.stopped) -- 3243
+						end) -- 3243
+					end -- 3243
+				) -- 3243
+				__TS__Await(____try) -- 3182
+				if ____hasReturned then -- 3182
+					return ____awaiter_resolve(nil, ____returnValue) -- 3182
+				end -- 3182
+			end) -- 3182
+		end -- 3181
+	) -- 3181
+	return {success = true, sessionId = session.id, taskId = taskId} -- 3246
+end -- 3246
+function buildQuestionnaireFeedbackDisplay(questionnaire, answers) -- 3400
+	local lines = {} -- 3401
+	do -- 3401
+		local i = 0 -- 3402
+		while i < #questionnaire.schema.questions do -- 3402
+			local question = questionnaire.schema.questions[i + 1] -- 3403
+			local answer = __TS__ArrayFind( -- 3404
+				answers, -- 3404
+				function(____, item) return item.questionId == question.id end -- 3404
+			) -- 3404
+			local answerText = "已跳过" -- 3405
+			if answer and answer.status == "answered" then -- 3405
+				local parts = {} -- 3407
+				do -- 3407
+					local j = 0 -- 3408
+					while j < #(answer.selectedOptionIds or ({})) do -- 3408
+						local optionId = (answer.selectedOptionIds or ({}))[j + 1] -- 3409
+						local option = __TS__ArrayFind( -- 3410
+							question.options or ({}), -- 3410
+							function(____, item) return item.id == optionId end -- 3410
+						) -- 3410
+						if option then -- 3410
+							parts[#parts + 1] = option.label -- 3411
+						end -- 3411
+						j = j + 1 -- 3408
+					end -- 3408
+				end -- 3408
+				if answer.otherText then -- 3408
+					parts[#parts + 1] = answer.otherText -- 3413
+				end -- 3413
+				if answer.text then -- 3413
+					parts[#parts + 1] = answer.text -- 3414
+				end -- 3414
+				answerText = #parts > 0 and table.concat(parts, "、") or "未填写" -- 3415
+			end -- 3415
+			lines[#lines + 1] = (question.prompt .. "\n") .. answerText -- 3417
+			i = i + 1 -- 3402
+		end -- 3402
+	end -- 3402
+	return table.concat(lines, "\n\n") -- 3419
+end -- 3419
+function ____exports.listRunningSubAgents(request) -- 3706
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 3706
+		local session = getSessionItem(request.sessionId) -- 3714
+		if not session and request.projectRoot and request.projectRoot ~= "" then -- 3714
+			session = getLatestMainSessionByProjectRoot(request.projectRoot) -- 3716
+		end -- 3716
+		if not session then -- 3716
+			return ____awaiter_resolve(nil, {success = false, message = "session not found"}) -- 3716
+		end -- 3716
+		local rootSession = getRootSessionItem(session.id) -- 3721
+		if not rootSession then -- 3721
+			return ____awaiter_resolve(nil, {success = false, message = "root session not found"}) -- 3721
+		end -- 3721
+		local requestedStatus = __TS__StringTrim(sanitizeUTF8(toStr(request.status))) -- 3725
+		local status = requestedStatus ~= "" and requestedStatus or "active_or_recent" -- 3726
+		local limit = math.max( -- 3727
+			1, -- 3727
+			math.floor(tonumber(request.limit) or 5) -- 3727
+		) -- 3727
+		local offset = math.max( -- 3728
+			0, -- 3728
+			math.floor(tonumber(request.offset) or 0) -- 3728
+		) -- 3728
+		local query = __TS__StringTrim(sanitizeUTF8(toStr(request.query))) -- 3729
+		local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE root_session_id = ? AND kind = 'sub'\n\t\tORDER BY id ASC", {rootSession.id}) or ({}) -- 3730
+		local runningSessions = {} -- 3737
+		do -- 3737
+			local i = 0 -- 3738
+			while i < #rows do -- 3738
+				do -- 3738
+					local current = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 3739
+					if current.currentTaskStatus ~= "RUNNING" then -- 3739
+						goto __continue694 -- 3741
+					end -- 3741
+					local spawnInfo = getSessionSpawnInfo(current) -- 3743
+					runningSessions[#runningSessions + 1] = { -- 3744
+						sessionId = current.id, -- 3745
+						title = current.title, -- 3746
+						parentSessionId = current.parentSessionId, -- 3747
+						rootSessionId = current.rootSessionId, -- 3748
+						status = "RUNNING", -- 3749
+						currentTaskId = current.currentTaskId, -- 3750
+						currentTaskStatus = current.currentTaskStatus or current.status, -- 3751
+						goal = spawnInfo and spawnInfo.goal, -- 3752
+						expectedOutput = spawnInfo and spawnInfo.expectedOutput, -- 3753
+						filesHint = spawnInfo and spawnInfo.filesHint, -- 3754
+						createdAt = current.createdAt, -- 3755
+						updatedAt = current.updatedAt -- 3756
+					} -- 3756
+				end -- 3756
+				::__continue694:: -- 3756
+				i = i + 1 -- 3738
+			end -- 3738
+		end -- 3738
+		local completedRecords = listSubAgentResultRecords(rootSession.projectRoot, rootSession.id) -- 3759
+		local completedSessions = __TS__ArrayMap( -- 3760
+			completedRecords, -- 3760
+			function(____, record) return { -- 3760
+				sessionId = record.sessionId, -- 3761
+				title = record.title, -- 3762
+				parentSessionId = record.parentSessionId, -- 3763
+				rootSessionId = record.rootSessionId, -- 3764
+				status = record.status, -- 3765
+				goal = record.goal, -- 3766
+				expectedOutput = record.expectedOutput, -- 3767
+				filesHint = record.filesHint, -- 3768
+				summary = readSubAgentResultSummary(rootSession.projectRoot, record.resultFilePath), -- 3769
+				success = record.success, -- 3770
+				cleared = record.cleared, -- 3771
+				resultFilePath = record.resultFilePath, -- 3772
+				artifactDir = record.artifactDir, -- 3773
+				finishedAt = record.finishedAt, -- 3774
+				createdAt = record.createdAtTs, -- 3775
+				updatedAt = record.finishedAtTs -- 3776
+			} end -- 3776
+		) -- 3776
+		local merged = {} -- 3778
+		if status == "running" then -- 3778
+			merged = runningSessions -- 3780
+		elseif status == "done" then -- 3780
+			merged = __TS__ArrayFilter( -- 3782
+				completedSessions, -- 3782
+				function(____, item) return item.status == "DONE" end -- 3782
+			) -- 3782
+		elseif status == "failed" then -- 3782
+			merged = __TS__ArrayFilter( -- 3784
+				completedSessions, -- 3784
+				function(____, item) return item.status == "FAILED" end -- 3784
+			) -- 3784
+		elseif status == "stopped" then -- 3784
+			merged = __TS__ArrayFilter( -- 3786
+				completedSessions, -- 3786
+				function(____, item) return item.status == "STOPPED" end -- 3786
+			) -- 3786
+		elseif status == "all" then -- 3786
+			merged = __TS__ArrayConcat(runningSessions, completedSessions) -- 3788
+		else -- 3788
+			local runningKeys = {} -- 3790
+			do -- 3790
+				local i = 0 -- 3791
+				while i < #runningSessions do -- 3791
+					runningKeys[getSubAgentDisplayKey(runningSessions[i + 1])] = true -- 3792
+					i = i + 1 -- 3791
+				end -- 3791
+			end -- 3791
+			local latestCompletedByKey = {} -- 3794
+			do -- 3794
+				local i = 0 -- 3795
+				while i < #completedSessions do -- 3795
+					do -- 3795
+						local item = completedSessions[i + 1] -- 3796
+						local key = getSubAgentDisplayKey(item) -- 3797
+						if runningKeys[key] then -- 3797
+							goto __continue709 -- 3799
+						end -- 3799
+						local current = latestCompletedByKey[key] -- 3801
+						if current == nil or item.updatedAt > current.updatedAt then -- 3801
+							latestCompletedByKey[key] = item -- 3803
+						end -- 3803
+					end -- 3803
+					::__continue709:: -- 3803
+					i = i + 1 -- 3795
+				end -- 3795
+			end -- 3795
+			local latestCompleted = {} -- 3806
+			for ____, item in pairs(latestCompletedByKey) do -- 3807
+				latestCompleted[#latestCompleted + 1] = item -- 3808
+			end -- 3808
+			merged = __TS__ArrayConcat(runningSessions, latestCompleted) -- 3810
+		end -- 3810
+		if query ~= "" then -- 3810
+			merged = __TS__ArrayFilter( -- 3813
+				merged, -- 3813
+				function(____, item) return containsNormalizedText(item.title, query) or containsNormalizedText(item.goal or "", query) or containsNormalizedText(item.summary or "", query) end -- 3813
+			) -- 3813
+		end -- 3813
+		__TS__ArraySort( -- 3819
+			merged, -- 3819
+			function(____, a, b) -- 3819
+				if a.status == "RUNNING" and b.status ~= "RUNNING" then -- 3819
+					return -1 -- 3820
+				end -- 3820
+				if a.status ~= "RUNNING" and b.status == "RUNNING" then -- 3820
+					return 1 -- 3821
+				end -- 3821
+				if a.status == "RUNNING" or b.status == "RUNNING" then -- 3821
+					return a.updatedAt > b.updatedAt and -1 or (a.updatedAt < b.updatedAt and 1 or 0) -- 3823
+				end -- 3823
+				return a.updatedAt > b.updatedAt and -1 or (a.updatedAt < b.updatedAt and 1 or 0) -- 3825
+			end -- 3819
+		) -- 3819
+		local paged = __TS__ArraySlice(merged, offset, offset + limit) -- 3827
+		return ____awaiter_resolve(nil, { -- 3827
+			success = true, -- 3829
+			rootSessionId = rootSession.id, -- 3830
+			maxConcurrent = MAX_CONCURRENT_SUB_AGENTS, -- 3831
+			status = status, -- 3832
+			limit = limit, -- 3833
+			offset = offset, -- 3834
+			hasMore = offset + limit < #merged, -- 3835
+			sessions = paged -- 3836
+		}) -- 3836
+	end) -- 3836
+end -- 3706
 QUESTIONNAIRE_DIR = ".agent/questionnaire" -- 284
 PENDING_QUESTIONNAIRE_FILE = "pending.json" -- 285
 SPAWN_INFO_FILE = "SPAWN.json" -- 286
@@ -3427,1112 +3440,1142 @@ function ____exports.isRuntimeIdle() -- 518
 end -- 518
 SESSION_SELECT_COLUMNS = "id, project_root, title, kind, root_session_id, parent_session_id, memory_scope, status, current_task_id, current_task_status, created_at, updated_at, metrics_json, work_mode" -- 524
 now = function() return os.time() end -- 525
-local function getTaskPrompt(taskId) -- 1045
-	local row = queryOne(("SELECT prompt FROM " .. TABLE_TASK) .. " WHERE id = ?", {taskId}) -- 1046
-	if not row or type(row[1]) ~= "string" then -- 1046
-		return nil -- 1047
-	end -- 1047
-	return toStr(row[1]) -- 1048
-end -- 1045
-local function rebaseProjectRoot(projectRoot, oldRoot, newRoot) -- 1197
-	if projectRoot == oldRoot then -- 1197
-		return newRoot -- 1199
-	end -- 1199
-	for ____, separator in ipairs({"/", "\\"}) do -- 1201
-		local prefix = oldRoot .. separator -- 1202
-		if __TS__StringStartsWith(projectRoot, prefix) then -- 1202
-			return newRoot .. __TS__StringSlice(projectRoot, #oldRoot) -- 1204
-		end -- 1204
-	end -- 1204
-	return nil -- 1207
-end -- 1197
-handoffs = { -- 1427
-	dir = function(self, projectRoot, memoryScope) -- 1428
-		return Path(projectRoot, ".agent", memoryScope, PENDING_HANDOFF_DIR) -- 1429
-	end, -- 1428
-	write = function(self, projectRoot, memoryScope, value) -- 1431
-		local dir = handoffs:dir(projectRoot, memoryScope) -- 1432
-		if not Content:exist(dir) then -- 1432
-			ensureDirRecursive(dir) -- 1434
-		end -- 1434
-		local path = Path(dir, value.id .. ".json") -- 1436
-		if Content:exist(path) then -- 1436
-			return true -- 1437
-		end -- 1437
-		local sequence = 1 -- 1438
-		for ____, pending in ipairs(handoffs:list(projectRoot, memoryScope)) do -- 1439
-			sequence = math.max(sequence, (pending.sequence or 0) + 1) -- 1440
-		end -- 1440
-		local text = safeJsonEncode(__TS__ObjectAssign({}, value, {sequence = sequence})) -- 1442
-		if not text then -- 1442
-			return false -- 1443
-		end -- 1443
-		local content = text .. "\n" -- 1444
-		local tempPath = path .. ".tmp" -- 1445
-		if not Content:save(tempPath, content) or not Content:move(tempPath, path) then -- 1445
-			Content:remove(tempPath) -- 1447
-			return false -- 1448
-		end -- 1448
-		Tools.sendWebIDEFileUpdate(path, true, content) -- 1450
-		return true -- 1451
-	end, -- 1431
-	list = function(self, projectRoot, memoryScope) -- 1453
-		local dir = handoffs:dir(projectRoot, memoryScope) -- 1454
-		if not Content:exist(dir) or not Content:isdir(dir) then -- 1454
-			return {} -- 1455
-		end -- 1455
-		local items = {} -- 1456
-		for ____, rawPath in ipairs(Content:getFiles(dir)) do -- 1457
-			do -- 1457
-				local path = Content:isAbsolutePath(rawPath) and rawPath or Path(dir, rawPath) -- 1458
-				if not __TS__StringEndsWith(path, ".json") or not Content:exist(path) then -- 1458
-					goto __continue303 -- 1459
-				end -- 1459
-				local text = Content:load(path) -- 1460
-				if type(text) ~= "string" or __TS__StringTrim(text) == "" then -- 1460
-					goto __continue303 -- 1461
-				end -- 1461
-				local obj = safeJsonDecode(text) -- 1462
-				if not obj or __TS__ArrayIsArray(obj) or type(obj) ~= "table" then -- 1462
-					goto __continue303 -- 1463
-				end -- 1463
-				local value = obj -- 1464
-				local sourceTaskId = tonumber(value.sourceTaskId) -- 1465
-				local sourceSessionId = tonumber(value.sourceSessionId) -- 1466
-				local id = sanitizeUTF8(toStr(value.id)) -- 1467
-				local sourceTitle = sanitizeUTF8(toStr(value.sourceTitle)) -- 1468
-				local message = sanitizeUTF8(toStr(value.message)) -- 1469
-				local prompt = sanitizeUTF8(toStr(value.prompt)) -- 1470
-				local goal = sanitizeUTF8(toStr(value.goal)) -- 1471
-				local createdAt = sanitizeUTF8(toStr(value.createdAt)) -- 1472
-				if not (sourceTaskId and sourceTaskId > 0) or not (sourceSessionId and sourceSessionId > 0) or id == "" or Path:getFilename(path) ~= id .. ".json" or createdAt == "" then -- 1472
-					goto __continue303 -- 1475
-				end -- 1475
-				local ____id_66 = id -- 1478
-				local ____sourceSessionId_67 = sourceSessionId -- 1479
-				local ____sourceTitle_68 = sourceTitle -- 1480
-				local ____sourceTaskId_69 = sourceTaskId -- 1481
-				local ____message_70 = message -- 1482
-				local ____prompt_71 = prompt -- 1483
-				local ____goal_72 = goal -- 1484
-				local ____sanitizeUTF8_result_73 = sanitizeUTF8(toStr(value.expectedOutput)) -- 1485
-				local ____temp_74 = __TS__ArrayIsArray(value.filesHint) and __TS__ArrayMap( -- 1486
-					__TS__ArrayFilter( -- 1487
-						value.filesHint, -- 1487
-						function(____, item) return type(item) == "string" end -- 1487
-					), -- 1487
-					function(____, item) return sanitizeUTF8(item) end -- 1487
-				) or ({}) -- 1487
-				local ____temp_75 = value.success == true -- 1489
-				local ____temp_65 -- 1490
-				if value.status == "DONE" or value.status == "STOPPED" or value.status == "FAILED" then -- 1490
-					____temp_65 = value.status -- 1490
-				else -- 1490
-					____temp_65 = nil -- 1490
-				end -- 1490
-				items[#items + 1] = { -- 1477
-					id = ____id_66, -- 1478
-					sourceSessionId = ____sourceSessionId_67, -- 1479
-					sourceTitle = ____sourceTitle_68, -- 1480
-					sourceTaskId = ____sourceTaskId_69, -- 1481
-					message = ____message_70, -- 1482
-					prompt = ____prompt_71, -- 1483
-					goal = ____goal_72, -- 1484
-					expectedOutput = ____sanitizeUTF8_result_73, -- 1485
-					filesHint = ____temp_74, -- 1486
-					success = ____temp_75, -- 1489
-					status = ____temp_65, -- 1490
-					resultFilePath = sanitizeUTF8(toStr(value.resultFilePath)), -- 1491
-					artifactDir = sanitizeUTF8(toStr(value.artifactDir)), -- 1492
-					finishedAt = sanitizeUTF8(toStr(value.finishedAt)), -- 1493
-					changeSet = decodeChangeSetSummary(value.changeSet), -- 1494
-					handoffEvidence = decodeHandoffEvidence(value.handoffEvidence), -- 1495
-					memoryEntry = decodeSubAgentMemoryEntry(value.memoryEntry), -- 1496
-					completion = value.completion and not __TS__ArrayIsArray(value.completion) and type(value.completion) == "table" and normalizeAgentCompletionReport(value.completion) or nil, -- 1497
-					createdAt = createdAt, -- 1500
-					sequence = type(value.sequence) == "number" and value.sequence or nil -- 1501
-				} -- 1501
-			end -- 1501
-			::__continue303:: -- 1501
-		end -- 1501
-		__TS__ArraySort( -- 1504
-			items, -- 1504
-			function(____, a, b) -- 1504
-				local bySequence = (a.sequence or 0) - (b.sequence or 0) -- 1505
-				if bySequence ~= 0 then -- 1505
-					return bySequence -- 1506
-				end -- 1506
-				local left = (a.createdAt .. ":") .. a.id -- 1507
-				local right = (b.createdAt .. ":") .. b.id -- 1508
-				return left < right and -1 or (left > right and 1 or 0) -- 1509
-			end -- 1504
-		) -- 1504
-		return items -- 1511
-	end, -- 1453
-	remove = function(self, projectRoot, memoryScope, id) -- 1513
-		local path = Path( -- 1514
-			handoffs:dir(projectRoot, memoryScope), -- 1514
-			id .. ".json" -- 1514
-		) -- 1514
-		if Content:exist(path) then -- 1514
-			if Content:remove(path) then -- 1514
-				Tools.sendWebIDEFileUpdate(path, false, "") -- 1517
-			end -- 1517
-		end -- 1517
-	end, -- 1513
-	receipt = function(self, session, id, sink) -- 1521
-		return Path( -- 1522
-			handoffs:dir(session.projectRoot, session.memoryScope), -- 1522
-			(id .. ".") .. sink -- 1522
-		) -- 1522
-	end, -- 1521
-	mark = function(self, session, id, sink) -- 1524
-		local receipt = handoffs:receipt(session, id, sink) -- 1525
-		if not Content:exist(receipt) and not Content:save(receipt, "delivered") then -- 1525
-			return false -- 1526
-		end -- 1526
-		local model = handoffs:receipt(session, id, "model") -- 1527
-		local timeline = handoffs:receipt(session, id, "timeline") -- 1528
-		if Content:exist(model) and Content:exist(timeline) then -- 1528
-			handoffs:remove(session.projectRoot, session.memoryScope, id) -- 1530
-			local path = Path( -- 1531
-				handoffs:dir(session.projectRoot, session.memoryScope), -- 1531
-				id .. ".json" -- 1531
-			) -- 1531
-			if not Content:exist(path) then -- 1531
-				Content:remove(model) -- 1533
-				Content:remove(timeline) -- 1534
-			end -- 1534
-		end -- 1534
-		return true -- 1537
-	end, -- 1524
-	pending = function(self, session) -- 1539
-		return __TS__ArrayMap( -- 1540
-			__TS__ArrayFilter( -- 1540
-				handoffs:list(session.projectRoot, session.memoryScope), -- 1540
-				function(____, item) return not Content:exist(handoffs:receipt(session, item.id, "model")) end -- 1541
-			), -- 1541
-			function(____, item) -- 1542
-				local ____encodeJson_110 = encodeJson -- 1543
-				local ____item_sourceSessionId_104 = item.sourceSessionId -- 1544
-				local ____item_sourceTaskId_105 = item.sourceTaskId -- 1545
-				local ____clipTextToTokenBudget_result_106 = clipTextToTokenBudget(item.sourceTitle, 64) -- 1546
-				local ____item_status_79 = item.status -- 1547
-				if ____item_status_79 == nil then -- 1547
-					local ____temp_78 -- 1547
-					if item.success == true then -- 1547
-						____temp_78 = "DONE" -- 1547
-					else -- 1547
-						local ____opt_76 = item.completion -- 1547
-						____temp_78 = (____opt_76 and ____opt_76.outcome) == "partial" and "STOPPED" or "FAILED" -- 1547
-					end -- 1547
-					____item_status_79 = ____temp_78 -- 1547
-				end -- 1547
-				local ____opt_80 = item.completion -- 1547
-				local ____temp_107 = ____opt_80 and ____opt_80.outcome -- 1548
-				local ____clipTextToTokenBudget_result_108 = clipTextToTokenBudget(item.message, 450) -- 1549
-				local ____opt_82 = item.handoffEvidence -- 1549
-				if ____opt_82 ~= nil then -- 1549
-					local ____opt_83 = item.handoffEvidence -- 1549
-					if ____opt_83 ~= nil then -- 1549
-						local ____opt_84 = item.handoffEvidence -- 1549
-						____opt_83 = __TS__ArraySlice(____opt_84 and ____opt_84.modifiedFiles, 0, 8) -- 1549
-					end -- 1549
-					____opt_82 = __TS__ArrayMap( -- 1549
-						____opt_83, -- 1549
-						function(____, path) return clipTextToTokenBudget(path, 64) end -- 1551
-					) -- 1551
-				end -- 1551
-				local ____opt_90 = item.handoffEvidence -- 1551
-				local ____opt_88 = ____opt_90 and ____opt_90.lastBuild -- 1551
-				local ____temp_109 = ____opt_88 and ____opt_88.result -- 1552
-				local ____opt_92 = item.completion -- 1552
-				if ____opt_92 ~= nil then -- 1552
-					local ____opt_93 = item.completion -- 1552
-					if ____opt_93 ~= nil then -- 1552
-						local ____opt_94 = item.completion -- 1552
-						____opt_93 = __TS__ArraySlice(____opt_94 and ____opt_94.validation, 0, 5) -- 1552
-					end -- 1552
-					____opt_92 = __TS__ArrayMap( -- 1552
-						____opt_93, -- 1552
-						function(____, entry) return { -- 1553
-							kind = entry.kind, -- 1554
-							result = entry.result, -- 1555
-							evidence = __TS__ArrayMap( -- 1556
-								__TS__ArraySlice(entry.evidence, 0, 2), -- 1556
-								function(____, text) return clipTextToTokenBudget(text, 64) end -- 1556
-							) -- 1556
-						} end -- 1556
-					) -- 1556
-				end -- 1556
-				local ____opt_98 = item.completion -- 1556
-				if ____opt_98 ~= nil then -- 1556
-					local ____opt_99 = item.completion -- 1556
-					if ____opt_99 ~= nil then -- 1556
-						local ____opt_100 = item.completion -- 1556
-						____opt_99 = __TS__ArraySlice(____opt_100 and ____opt_100.knownIssues, 0, 4) -- 1556
-					end -- 1556
-					____opt_98 = __TS__ArrayMap( -- 1556
-						____opt_99, -- 1556
-						function(____, text) return clipTextToTokenBudget(text, 80) end -- 1558
-					) -- 1558
-				end -- 1558
-				local result = table.concat( -- 1543
-					__TS__StringSplit( -- 1543
-						____encodeJson_110({ -- 1543
-							sourceSessionId = ____item_sourceSessionId_104, -- 1544
-							sourceTaskId = ____item_sourceTaskId_105, -- 1545
-							title = ____clipTextToTokenBudget_result_106, -- 1546
-							status = ____item_status_79, -- 1547
-							outcome = ____temp_107, -- 1548
-							summary = ____clipTextToTokenBudget_result_108, -- 1549
-							changedFiles = ____opt_82, -- 1550
-							lastBuild = ____temp_109, -- 1552
-							validation = ____opt_92, -- 1553
-							openIssues = ____opt_98, -- 1558
-							resultFilePath = item.resultFilePath -- 1559
-						}), -- 1559
-						"<" -- 1560
-					), -- 1560
-					"\\u003c" -- 1560
-				) -- 1560
-				return { -- 1561
-					id = (("sub_" .. tostring(item.sourceSessionId)) .. "_") .. tostring(item.sourceTaskId), -- 1562
-					queueId = item.id, -- 1563
-					content = ("<sub-agent-handoff>\n" .. result) .. "\n</sub-agent-handoff>" -- 1564
-				} -- 1564
-			end -- 1542
-		) -- 1542
-	end, -- 1539
-	timelinePublished = function(self, session, item) -- 1568
-		if not Content:exist(handoffs:receipt(session, item.id, "timeline")) and not handoffs:hasTimelineStep(session.id, item.sourceTaskId) then -- 1568
-			return false -- 1570
-		end -- 1570
-		if not handoffs:mark(session, item.id, "timeline") then -- 1570
-			Log("Warn", "[AgentSession] failed to acknowledge sub-agent handoff timeline id=" .. item.id) -- 1572
-		end -- 1572
-		return true -- 1574
-	end, -- 1568
-	hasTimelineStep = function(self, sessionId, sourceTaskId) -- 1576
-		return queryOne(("SELECT id FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND tool = 'sub_agent_handoff'\n\t\t\t\tAND json_extract(result_json, '$.sourceTaskId') = ?\n\t\t\tLIMIT 1", {sessionId, sourceTaskId}) ~= nil -- 1577
-	end -- 1576
-} -- 1576
-local function clearSessionAfterMessage(sessionId, message) -- 1820
-	local removedStepRows = queryRows(((("SELECT id FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id IN (\n\t\t\tSELECT DISTINCT task_id FROM ") .. TABLE_MESSAGE) .. "\n\t\t\tWHERE session_id = ? AND id >= ? AND task_id > 0\n\t\t)", {sessionId, sessionId, message.id}) or ({}) -- 1821
-	local removedStepIds = {} -- 1829
-	do -- 1829
-		local i = 0 -- 1830
-		while i < #removedStepRows do -- 1830
-			local row = removedStepRows[i + 1] -- 1831
-			if type(row[1]) == "number" then -- 1831
-				removedStepIds[#removedStepIds + 1] = row[1] -- 1833
-			end -- 1833
-			i = i + 1 -- 1830
-		end -- 1830
-	end -- 1830
-	DB:exec(((("DELETE FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id IN (\n\t\t\tSELECT DISTINCT task_id FROM ") .. TABLE_MESSAGE) .. "\n\t\t\tWHERE session_id = ? AND id >= ? AND task_id > 0\n\t\t)", {sessionId, sessionId, message.id}) -- 1836
-	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND id > ?", {sessionId, message.id}) -- 1844
-	return removedStepIds -- 1849
-end -- 1820
-local function truncatePersistedSessionBeforeLatestUserPrompt(session) -- 1852
-	local storage = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope) -- 1853
-	local persisted = storage:readSessionState() -- 1854
-	local userIndex = -1 -- 1855
-	do -- 1855
-		local i = #persisted.messages - 1 -- 1856
-		while i >= 0 do -- 1856
-			if isTaskInstruction(persisted.messages[i + 1]) then -- 1856
-				userIndex = i -- 1858
-				break -- 1859
-			end -- 1859
-			i = i - 1 -- 1856
-		end -- 1856
-	end -- 1856
-	if userIndex < 0 then -- 1856
-		return -- 1862
-	end -- 1862
-	local ____array_117 = __TS__SparseArrayNew(table.unpack(__TS__ArraySlice(persisted.messages, 0, userIndex))) -- 1862
-	__TS__SparseArrayPush( -- 1862
-		____array_117, -- 1862
-		table.unpack(__TS__ArrayFilter( -- 1865
-			__TS__ArraySlice(persisted.messages, userIndex + 1), -- 1865
-			function(____, message) return message.handoffId ~= nil end -- 1865
-		)) -- 1865
-	) -- 1865
-	local messages = {__TS__SparseArraySpread(____array_117)} -- 1863
-	local lastConsolidatedIndex = math.min(persisted.lastConsolidatedIndex, userIndex) -- 1867
-	local carryMessageIndex = type(persisted.carryMessageIndex) == "number" and persisted.carryMessageIndex >= 0 and persisted.carryMessageIndex < lastConsolidatedIndex and persisted.carryMessageIndex or nil -- 1868
-	storage:writeSessionState(messages, lastConsolidatedIndex, carryMessageIndex) -- 1873
-end -- 1852
-local function listCurrentTaskCheckpoints(sessionId) -- 1885
-	local session = getSessionItem(sessionId) -- 1886
-	local taskId = session and session.currentTaskId -- 1887
-	return taskId ~= nil and Tools.listCheckpoints(taskId) or ({}) -- 1888
-end -- 1885
-local function getAgentStepCount(sessionId, taskId) -- 1995
-	local row = queryOne(("SELECT COUNT(*) FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ?\n\t\t\tAND tool NOT IN (?, ?, ?, ?, ?)", { -- 1996
-		sessionId, -- 2001
-		taskId, -- 2002
-		"compress_memory", -- 2003
-		"merge_memory", -- 2004
-		"sub_agent_handoff", -- 2005
-		"questionnaire_answer", -- 2006
-		"message" -- 2007
-	}) -- 2007
-	return row and type(row[1]) == "number" and math.max(0, row[1]) or 0 -- 2010
-end -- 1995
-local function appendSystemStep(sessionId, taskId, tool, _systemType, reason, result, params, status) -- 2013
-	if status == nil then -- 2013
-		status = "DONE" -- 2021
-	end -- 2021
-	local step = getNextStepNumber(sessionId, taskId) -- 2023
-	upsertStep( -- 2024
-		sessionId, -- 2024
-		taskId, -- 2024
-		step, -- 2024
-		tool, -- 2024
-		{status = status, reason = reason, params = params, result = result} -- 2024
-	) -- 2024
-	return getStepItem(sessionId, taskId, step) -- 2030
-end -- 2013
-local function sanitizeStoredSteps(sessionId) -- 2097
-	DB:exec( -- 2098
-		((((((((("UPDATE " .. TABLE_STEP) .. "\n\t\tSET status = (\n\t\t\tCASE (\n\t\t\t\tSELECT status FROM ") .. TABLE_TASK) .. "\n\t\t\t\tWHERE id = ") .. TABLE_STEP) .. ".task_id\n\t\t\t)\n\t\t\t\tWHEN 'STOPPED' THEN 'STOPPED'\n\t\t\t\tELSE 'FAILED'\n\t\t\tEND\n\t\t),\n\t\tupdated_at = ?\n\t\tWHERE session_id = ?\n\t\t\tAND status IN ('PENDING', 'RUNNING')\n\t\t\tAND COALESCE((\n\t\t\t\tSELECT status FROM ") .. TABLE_TASK) .. "\n\t\t\t\tWHERE id = ") .. TABLE_STEP) .. ".task_id\n\t\t\t), '') <> 'RUNNING'", -- 2098
-		{ -- 2116
-			now(), -- 2116
-			sessionId -- 2116
-		} -- 2116
-	) -- 2116
-end -- 2097
-function ____exports.deleteSessionsByProjectRoot(projectRoot) -- 2582
-	if projectRoot == "" or not Content:isAbsolutePath(projectRoot) then -- 2582
-		return {success = false, message = "invalid projectRoot"} -- 2584
-	end -- 2584
-	local rows = queryRows(("SELECT id FROM " .. TABLE_SESSION) .. " WHERE project_root = ?", {projectRoot}) or ({}) -- 2586
-	for ____, row in ipairs(rows) do -- 2587
-		local sessionId = type(row[1]) == "number" and row[1] or 0 -- 2588
-		if sessionId > 0 then -- 2588
-			deleteSessionRecords(sessionId) -- 2590
-		end -- 2590
-	end -- 2590
-	return {success = true, deleted = #rows} -- 2593
-end -- 2582
-function ____exports.renameSessionsByProjectRoot(oldRoot, newRoot) -- 2596
-	if oldRoot == "" or newRoot == "" or not Content:isAbsolutePath(oldRoot) or not Content:isAbsolutePath(newRoot) then -- 2596
-		return {success = false, message = "invalid projectRoot"} -- 2598
-	end -- 2598
-	local rows = queryRows("SELECT id, project_root, root_session_id FROM " .. TABLE_SESSION) or ({}) -- 2600
-	local renamed = 0 -- 2601
-	for ____, row in ipairs(rows) do -- 2602
-		local sessionId = type(row[1]) == "number" and row[1] or 0 -- 2603
-		local projectRoot = toStr(row[2]) -- 2604
-		local nextProjectRoot = rebaseProjectRoot(projectRoot, oldRoot, newRoot) -- 2605
-		if sessionId > 0 and nextProjectRoot then -- 2605
-			local rootSessionId = type(row[3]) == "number" and row[3] > 0 and row[3] or sessionId -- 2607
-			DB:exec( -- 2608
-				("UPDATE " .. TABLE_SESSION) .. " SET project_root = ?, title = ?, updated_at = ? WHERE id = ?", -- 2608
-				{ -- 2610
-					nextProjectRoot, -- 2610
-					Path:getFilename(nextProjectRoot), -- 2610
-					now(), -- 2610
-					sessionId -- 2610
-				} -- 2610
-			) -- 2610
-			renamed = renamed + 1 -- 2612
-		end -- 2612
-	end -- 2612
-	return {success = true, renamed = renamed} -- 2615
-end -- 2596
-function ____exports.getSession(sessionId, view) -- 2618
-	local session = getSessionItem(sessionId) -- 2619
-	if not session then -- 2619
-		return {success = false, message = "session not found"} -- 2621
-	end -- 2621
-	if followup.activeRuns[sessionId] == nil then -- 2621
-		followup.recover(session) -- 2623
-	end -- 2623
-	local restored = restorePendingQuestionnaireState(session) -- 2624
-	local normalizedSession = normalizeSessionRuntimeState(restored.session) -- 2625
-	local ____opt_145 = getSessionItem(sessionId) -- 2625
-	normalizedSession.pendingInputs = ____opt_145 and ____opt_145.pendingInputs -- 2626
-	local relatedSessions = listRelatedSessions(sessionId) -- 2627
-	sanitizeStoredSteps(sessionId) -- 2628
-	local firstMessageId = 0 -- 2629
-	local hasEarlierMessages = false -- 2630
-	if view then -- 2630
-		local limit = math.max( -- 2632
-			1, -- 2632
-			math.min( -- 2632
-				1000, -- 2632
-				math.floor(view.recentRounds) -- 2632
-			) -- 2632
-		) -- 2632
-		local requests = queryRows(("SELECT m.id FROM " .. TABLE_MESSAGE) .. " AS m WHERE m.session_id = ? AND m.role = 'user'\n    AND NOT EXISTS (SELECT 1 FROM agent.AgentSessionInput i WHERE i.message_id=m.id AND i.delivery='steer')\n\t\t\tORDER BY m.id DESC LIMIT ?", {sessionId, limit + 1}) or ({}) -- 2633
-		if #requests > limit then -- 2633
-			firstMessageId = requests[limit][1] -- 2639
-			hasEarlierMessages = true -- 2640
-		end -- 2640
-	end -- 2640
-	local messages = queryRows(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n\t\tFROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND id >= ?\n\t\tORDER BY id ASC", {sessionId, firstMessageId}) or ({}) -- 2643
-	local steps = queryRows(((("SELECT id, session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at\n\t\tFROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ?\n\t\t\t") .. (view and view.currentTaskStepsOnly and "AND task_id = ?" or "")) .. "\n\t\t\tAND NOT (status IN ('FAILED', 'STOPPED') AND result_json = '')\n\t\tORDER BY task_id DESC, step ASC", view and view.currentTaskStepsOnly and ({sessionId, normalizedSession.currentTaskId or 0}) or ({sessionId})) or ({}) -- 2650
-	local ____relatedSessions_152 = relatedSessions -- 2662
-	local ____temp_151 -- 2663
-	if normalizedSession.kind == "sub" then -- 2663
-		____temp_151 = getSessionSpawnInfo(normalizedSession) -- 2663
-	else -- 2663
-		____temp_151 = nil -- 2663
-	end -- 2663
-	return { -- 2659
-		success = true, -- 2660
-		session = normalizedSession, -- 2661
-		relatedSessions = ____relatedSessions_152, -- 2662
-		spawnInfo = ____temp_151, -- 2663
-		messages = __TS__ArrayMap( -- 2664
-			messages, -- 2664
-			function(____, row) return rowToMessage(row) end -- 2664
-		), -- 2664
-		hasEarlierMessages = hasEarlierMessages, -- 2665
-		steps = __TS__ArrayMap( -- 2666
-			steps, -- 2666
-			function(____, row) return rowToStep(row) end -- 2666
-		), -- 2666
-		checkpoints = listCurrentTaskCheckpoints(sessionId), -- 2667
-		pendingQuestionnaire = restored.questionnaire, -- 2668
-		hasActivePlan = Content:exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.AGENT_PLAN_FILE)) and Content:exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.AGENT_PROGRESS_FILE)) -- 2669
-	} -- 2669
-end -- 2618
-function ____exports.setWorkMode(sessionId, workMode) -- 2674
-	local session = getSessionItem(sessionId) -- 2675
-	if not session then -- 2675
-		return {success = false, message = "session not found"} -- 2676
-	end -- 2676
-	if session.kind ~= "main" then -- 2676
-		return {success = false, message = "Plan mode is only available for main sessions"} -- 2677
-	end -- 2677
-	if workMode ~= "code" and workMode ~= "plan" then -- 2677
-		return {success = false, message = "invalid work mode"} -- 2678
-	end -- 2678
-	local normalizedSession = normalizeSessionRuntimeState(session) -- 2679
-	if normalizedSession.currentTaskStatus == "RUNNING" or normalizedSession.currentTaskStatus == "WAITING_USER" then -- 2679
-		return {success = false, message = "work mode cannot change while the session is running or waiting for user feedback"} -- 2681
+local function getTaskPrompt(taskId) -- 1046
+	local row = queryOne(("SELECT prompt FROM " .. TABLE_TASK) .. " WHERE id = ?", {taskId}) -- 1047
+	if not row or type(row[1]) ~= "string" then -- 1047
+		return nil -- 1048
+	end -- 1048
+	return toStr(row[1]) -- 1049
+end -- 1046
+local function rebaseProjectRoot(projectRoot, oldRoot, newRoot) -- 1198
+	if projectRoot == oldRoot then -- 1198
+		return newRoot -- 1200
+	end -- 1200
+	for ____, separator in ipairs({"/", "\\"}) do -- 1202
+		local prefix = oldRoot .. separator -- 1203
+		if __TS__StringStartsWith(projectRoot, prefix) then -- 1203
+			return newRoot .. __TS__StringSlice(projectRoot, #oldRoot) -- 1205
+		end -- 1205
+	end -- 1205
+	return nil -- 1208
+end -- 1198
+handoffs = { -- 1428
+	dir = function(self, projectRoot, memoryScope) -- 1429
+		return Path(projectRoot, ".agent", memoryScope, PENDING_HANDOFF_DIR) -- 1430
+	end, -- 1429
+	write = function(self, projectRoot, memoryScope, value) -- 1432
+		local dir = handoffs:dir(projectRoot, memoryScope) -- 1433
+		if not Content:exist(dir) then -- 1433
+			ensureDirRecursive(dir) -- 1435
+		end -- 1435
+		local path = Path(dir, value.id .. ".json") -- 1437
+		if Content:exist(path) then -- 1437
+			return true -- 1438
+		end -- 1438
+		local sequence = 1 -- 1439
+		for ____, pending in ipairs(handoffs:list(projectRoot, memoryScope)) do -- 1440
+			sequence = math.max(sequence, (pending.sequence or 0) + 1) -- 1441
+		end -- 1441
+		local text = safeJsonEncode(__TS__ObjectAssign({}, value, {sequence = sequence})) -- 1443
+		if not text then -- 1443
+			return false -- 1444
+		end -- 1444
+		local content = text .. "\n" -- 1445
+		local tempPath = path .. ".tmp" -- 1446
+		if not Content:save(tempPath, content) or not Content:move(tempPath, path) then -- 1446
+			Content:remove(tempPath) -- 1448
+			return false -- 1449
+		end -- 1449
+		Tools.sendWebIDEFileUpdate(path, true, content) -- 1451
+		return true -- 1452
+	end, -- 1432
+	list = function(self, projectRoot, memoryScope) -- 1454
+		local dir = handoffs:dir(projectRoot, memoryScope) -- 1455
+		if not Content:exist(dir) or not Content:isdir(dir) then -- 1455
+			return {} -- 1456
+		end -- 1456
+		local items = {} -- 1457
+		for ____, rawPath in ipairs(Content:getFiles(dir)) do -- 1458
+			do -- 1458
+				local path = Content:isAbsolutePath(rawPath) and rawPath or Path(dir, rawPath) -- 1459
+				if not __TS__StringEndsWith(path, ".json") or not Content:exist(path) then -- 1459
+					goto __continue303 -- 1460
+				end -- 1460
+				local text = Content:load(path) -- 1461
+				if type(text) ~= "string" or __TS__StringTrim(text) == "" then -- 1461
+					goto __continue303 -- 1462
+				end -- 1462
+				local obj = safeJsonDecode(text) -- 1463
+				if not obj or __TS__ArrayIsArray(obj) or type(obj) ~= "table" then -- 1463
+					goto __continue303 -- 1464
+				end -- 1464
+				local value = obj -- 1465
+				local sourceTaskId = tonumber(value.sourceTaskId) -- 1466
+				local sourceSessionId = tonumber(value.sourceSessionId) -- 1467
+				local id = sanitizeUTF8(toStr(value.id)) -- 1468
+				local sourceTitle = sanitizeUTF8(toStr(value.sourceTitle)) -- 1469
+				local message = sanitizeUTF8(toStr(value.message)) -- 1470
+				local prompt = sanitizeUTF8(toStr(value.prompt)) -- 1471
+				local goal = sanitizeUTF8(toStr(value.goal)) -- 1472
+				local createdAt = sanitizeUTF8(toStr(value.createdAt)) -- 1473
+				if not (sourceTaskId and sourceTaskId > 0) or not (sourceSessionId and sourceSessionId > 0) or id == "" or Path:getFilename(path) ~= id .. ".json" or createdAt == "" then -- 1473
+					goto __continue303 -- 1476
+				end -- 1476
+				local ____id_66 = id -- 1479
+				local ____sourceSessionId_67 = sourceSessionId -- 1480
+				local ____sourceTitle_68 = sourceTitle -- 1481
+				local ____sourceTaskId_69 = sourceTaskId -- 1482
+				local ____message_70 = message -- 1483
+				local ____prompt_71 = prompt -- 1484
+				local ____goal_72 = goal -- 1485
+				local ____sanitizeUTF8_result_73 = sanitizeUTF8(toStr(value.expectedOutput)) -- 1486
+				local ____temp_74 = __TS__ArrayIsArray(value.filesHint) and __TS__ArrayMap( -- 1487
+					__TS__ArrayFilter( -- 1488
+						value.filesHint, -- 1488
+						function(____, item) return type(item) == "string" end -- 1488
+					), -- 1488
+					function(____, item) return sanitizeUTF8(item) end -- 1488
+				) or ({}) -- 1488
+				local ____temp_75 = value.success == true -- 1490
+				local ____temp_65 -- 1491
+				if value.status == "DONE" or value.status == "STOPPED" or value.status == "FAILED" then -- 1491
+					____temp_65 = value.status -- 1491
+				else -- 1491
+					____temp_65 = nil -- 1491
+				end -- 1491
+				items[#items + 1] = { -- 1478
+					id = ____id_66, -- 1479
+					sourceSessionId = ____sourceSessionId_67, -- 1480
+					sourceTitle = ____sourceTitle_68, -- 1481
+					sourceTaskId = ____sourceTaskId_69, -- 1482
+					message = ____message_70, -- 1483
+					prompt = ____prompt_71, -- 1484
+					goal = ____goal_72, -- 1485
+					expectedOutput = ____sanitizeUTF8_result_73, -- 1486
+					filesHint = ____temp_74, -- 1487
+					success = ____temp_75, -- 1490
+					status = ____temp_65, -- 1491
+					resultFilePath = sanitizeUTF8(toStr(value.resultFilePath)), -- 1492
+					artifactDir = sanitizeUTF8(toStr(value.artifactDir)), -- 1493
+					finishedAt = sanitizeUTF8(toStr(value.finishedAt)), -- 1494
+					changeSet = decodeChangeSetSummary(value.changeSet), -- 1495
+					handoffEvidence = decodeHandoffEvidence(value.handoffEvidence), -- 1496
+					memoryEntry = decodeSubAgentMemoryEntry(value.memoryEntry), -- 1497
+					completion = value.completion and not __TS__ArrayIsArray(value.completion) and type(value.completion) == "table" and normalizeAgentCompletionReport(value.completion) or nil, -- 1498
+					createdAt = createdAt, -- 1501
+					sequence = type(value.sequence) == "number" and value.sequence or nil -- 1502
+				} -- 1502
+			end -- 1502
+			::__continue303:: -- 1502
+		end -- 1502
+		__TS__ArraySort( -- 1505
+			items, -- 1505
+			function(____, a, b) -- 1505
+				local bySequence = (a.sequence or 0) - (b.sequence or 0) -- 1506
+				if bySequence ~= 0 then -- 1506
+					return bySequence -- 1507
+				end -- 1507
+				local left = (a.createdAt .. ":") .. a.id -- 1508
+				local right = (b.createdAt .. ":") .. b.id -- 1509
+				return left < right and -1 or (left > right and 1 or 0) -- 1510
+			end -- 1505
+		) -- 1505
+		return items -- 1512
+	end, -- 1454
+	remove = function(self, projectRoot, memoryScope, id) -- 1514
+		local path = Path( -- 1515
+			handoffs:dir(projectRoot, memoryScope), -- 1515
+			id .. ".json" -- 1515
+		) -- 1515
+		if Content:exist(path) then -- 1515
+			if Content:remove(path) then -- 1515
+				Tools.sendWebIDEFileUpdate(path, false, "") -- 1518
+			end -- 1518
+		end -- 1518
+	end, -- 1514
+	receipt = function(self, session, id, sink) -- 1522
+		return Path( -- 1523
+			handoffs:dir(session.projectRoot, session.memoryScope), -- 1523
+			(id .. ".") .. sink -- 1523
+		) -- 1523
+	end, -- 1522
+	mark = function(self, session, id, sink) -- 1525
+		local receipt = handoffs:receipt(session, id, sink) -- 1526
+		if not Content:exist(receipt) and not Content:save(receipt, "delivered") then -- 1526
+			return false -- 1527
+		end -- 1527
+		local model = handoffs:receipt(session, id, "model") -- 1528
+		local timeline = handoffs:receipt(session, id, "timeline") -- 1529
+		if Content:exist(model) and Content:exist(timeline) then -- 1529
+			handoffs:remove(session.projectRoot, session.memoryScope, id) -- 1531
+			local path = Path( -- 1532
+				handoffs:dir(session.projectRoot, session.memoryScope), -- 1532
+				id .. ".json" -- 1532
+			) -- 1532
+			if not Content:exist(path) then -- 1532
+				Content:remove(model) -- 1534
+				Content:remove(timeline) -- 1535
+			end -- 1535
+		end -- 1535
+		return true -- 1538
+	end, -- 1525
+	pending = function(self, session) -- 1540
+		return __TS__ArrayMap( -- 1541
+			__TS__ArrayFilter( -- 1541
+				handoffs:list(session.projectRoot, session.memoryScope), -- 1541
+				function(____, item) return not Content:exist(handoffs:receipt(session, item.id, "model")) end -- 1542
+			), -- 1542
+			function(____, item) -- 1543
+				local ____encodeJson_110 = encodeJson -- 1544
+				local ____item_sourceSessionId_104 = item.sourceSessionId -- 1545
+				local ____item_sourceTaskId_105 = item.sourceTaskId -- 1546
+				local ____clipTextToTokenBudget_result_106 = clipTextToTokenBudget(item.sourceTitle, 64) -- 1547
+				local ____item_status_79 = item.status -- 1548
+				if ____item_status_79 == nil then -- 1548
+					local ____temp_78 -- 1548
+					if item.success == true then -- 1548
+						____temp_78 = "DONE" -- 1548
+					else -- 1548
+						local ____opt_76 = item.completion -- 1548
+						____temp_78 = (____opt_76 and ____opt_76.outcome) == "partial" and "STOPPED" or "FAILED" -- 1548
+					end -- 1548
+					____item_status_79 = ____temp_78 -- 1548
+				end -- 1548
+				local ____opt_80 = item.completion -- 1548
+				local ____temp_107 = ____opt_80 and ____opt_80.outcome -- 1549
+				local ____clipTextToTokenBudget_result_108 = clipTextToTokenBudget(item.message, 450) -- 1550
+				local ____opt_82 = item.handoffEvidence -- 1550
+				if ____opt_82 ~= nil then -- 1550
+					local ____opt_83 = item.handoffEvidence -- 1550
+					if ____opt_83 ~= nil then -- 1550
+						local ____opt_84 = item.handoffEvidence -- 1550
+						____opt_83 = __TS__ArraySlice(____opt_84 and ____opt_84.modifiedFiles, 0, 8) -- 1550
+					end -- 1550
+					____opt_82 = __TS__ArrayMap( -- 1550
+						____opt_83, -- 1550
+						function(____, path) return clipTextToTokenBudget(path, 64) end -- 1552
+					) -- 1552
+				end -- 1552
+				local ____opt_90 = item.handoffEvidence -- 1552
+				local ____opt_88 = ____opt_90 and ____opt_90.lastBuild -- 1552
+				local ____temp_109 = ____opt_88 and ____opt_88.result -- 1553
+				local ____opt_92 = item.completion -- 1553
+				if ____opt_92 ~= nil then -- 1553
+					local ____opt_93 = item.completion -- 1553
+					if ____opt_93 ~= nil then -- 1553
+						local ____opt_94 = item.completion -- 1553
+						____opt_93 = __TS__ArraySlice(____opt_94 and ____opt_94.validation, 0, 5) -- 1553
+					end -- 1553
+					____opt_92 = __TS__ArrayMap( -- 1553
+						____opt_93, -- 1553
+						function(____, entry) return { -- 1554
+							kind = entry.kind, -- 1555
+							result = entry.result, -- 1556
+							evidence = __TS__ArrayMap( -- 1557
+								__TS__ArraySlice(entry.evidence, 0, 2), -- 1557
+								function(____, text) return clipTextToTokenBudget(text, 64) end -- 1557
+							) -- 1557
+						} end -- 1557
+					) -- 1557
+				end -- 1557
+				local ____opt_98 = item.completion -- 1557
+				if ____opt_98 ~= nil then -- 1557
+					local ____opt_99 = item.completion -- 1557
+					if ____opt_99 ~= nil then -- 1557
+						local ____opt_100 = item.completion -- 1557
+						____opt_99 = __TS__ArraySlice(____opt_100 and ____opt_100.knownIssues, 0, 4) -- 1557
+					end -- 1557
+					____opt_98 = __TS__ArrayMap( -- 1557
+						____opt_99, -- 1557
+						function(____, text) return clipTextToTokenBudget(text, 80) end -- 1559
+					) -- 1559
+				end -- 1559
+				local result = table.concat( -- 1544
+					__TS__StringSplit( -- 1544
+						____encodeJson_110({ -- 1544
+							sourceSessionId = ____item_sourceSessionId_104, -- 1545
+							sourceTaskId = ____item_sourceTaskId_105, -- 1546
+							title = ____clipTextToTokenBudget_result_106, -- 1547
+							status = ____item_status_79, -- 1548
+							outcome = ____temp_107, -- 1549
+							summary = ____clipTextToTokenBudget_result_108, -- 1550
+							changedFiles = ____opt_82, -- 1551
+							lastBuild = ____temp_109, -- 1553
+							validation = ____opt_92, -- 1554
+							openIssues = ____opt_98, -- 1559
+							resultFilePath = item.resultFilePath -- 1560
+						}), -- 1560
+						"<" -- 1561
+					), -- 1561
+					"\\u003c" -- 1561
+				) -- 1561
+				return { -- 1562
+					id = (("sub_" .. tostring(item.sourceSessionId)) .. "_") .. tostring(item.sourceTaskId), -- 1563
+					queueId = item.id, -- 1564
+					content = ("<sub-agent-handoff>\n" .. result) .. "\n</sub-agent-handoff>" -- 1565
+				} -- 1565
+			end -- 1543
+		) -- 1543
+	end, -- 1540
+	timelinePublished = function(self, session, item) -- 1569
+		if not Content:exist(handoffs:receipt(session, item.id, "timeline")) and not handoffs:hasTimelineStep(session.id, item.sourceTaskId) then -- 1569
+			return false -- 1571
+		end -- 1571
+		if not handoffs:mark(session, item.id, "timeline") then -- 1571
+			Log("Warn", "[AgentSession] failed to acknowledge sub-agent handoff timeline id=" .. item.id) -- 1573
+		end -- 1573
+		return true -- 1575
+	end, -- 1569
+	hasTimelineStep = function(self, sessionId, sourceTaskId) -- 1577
+		return queryOne(("SELECT id FROM " .. TABLE_STEP) .. "\n\t\t\tWHERE session_id = ? AND tool = 'sub_agent_handoff'\n\t\t\t\tAND json_extract(result_json, '$.sourceTaskId') = ?\n\t\t\tLIMIT 1", {sessionId, sourceTaskId}) ~= nil -- 1578
+	end -- 1577
+} -- 1577
+local function clearSessionAfterMessage(sessionId, message) -- 1821
+	local removedStepRows = queryRows(((("SELECT id FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id IN (\n\t\t\tSELECT DISTINCT task_id FROM ") .. TABLE_MESSAGE) .. "\n\t\t\tWHERE session_id = ? AND id >= ? AND task_id > 0\n\t\t)", {sessionId, sessionId, message.id}) or ({}) -- 1822
+	local removedStepIds = {} -- 1830
+	do -- 1830
+		local i = 0 -- 1831
+		while i < #removedStepRows do -- 1831
+			local row = removedStepRows[i + 1] -- 1832
+			if type(row[1]) == "number" then -- 1832
+				removedStepIds[#removedStepIds + 1] = row[1] -- 1834
+			end -- 1834
+			i = i + 1 -- 1831
+		end -- 1831
+	end -- 1831
+	DB:exec(((("DELETE FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id IN (\n\t\t\tSELECT DISTINCT task_id FROM ") .. TABLE_MESSAGE) .. "\n\t\t\tWHERE session_id = ? AND id >= ? AND task_id > 0\n\t\t)", {sessionId, sessionId, message.id}) -- 1837
+	DB:exec(("DELETE FROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND id > ?", {sessionId, message.id}) -- 1845
+	return removedStepIds -- 1850
+end -- 1821
+local function truncatePersistedSessionBeforeLatestUserPrompt(session) -- 1853
+	local storage = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope) -- 1854
+	local persisted = storage:readSessionState() -- 1855
+	local userIndex = -1 -- 1856
+	do -- 1856
+		local i = #persisted.messages - 1 -- 1857
+		while i >= 0 do -- 1857
+			if isTaskInstruction(persisted.messages[i + 1]) then -- 1857
+				userIndex = i -- 1859
+				break -- 1860
+			end -- 1860
+			i = i - 1 -- 1857
+		end -- 1857
+	end -- 1857
+	if userIndex < 0 then -- 1857
+		return -- 1863
+	end -- 1863
+	local ____array_117 = __TS__SparseArrayNew(table.unpack(__TS__ArraySlice(persisted.messages, 0, userIndex))) -- 1863
+	__TS__SparseArrayPush( -- 1863
+		____array_117, -- 1863
+		table.unpack(__TS__ArrayFilter( -- 1866
+			__TS__ArraySlice(persisted.messages, userIndex + 1), -- 1866
+			function(____, message) return message.handoffId ~= nil end -- 1866
+		)) -- 1866
+	) -- 1866
+	local messages = {__TS__SparseArraySpread(____array_117)} -- 1864
+	local lastConsolidatedIndex = math.min(persisted.lastConsolidatedIndex, userIndex) -- 1868
+	local carryMessageIndex = type(persisted.carryMessageIndex) == "number" and persisted.carryMessageIndex >= 0 and persisted.carryMessageIndex < lastConsolidatedIndex and persisted.carryMessageIndex or nil -- 1869
+	storage:writeSessionState(messages, lastConsolidatedIndex, carryMessageIndex) -- 1874
+end -- 1853
+local function listCurrentTaskCheckpoints(sessionId) -- 1886
+	local session = getSessionItem(sessionId) -- 1887
+	local taskId = session and session.currentTaskId -- 1888
+	return taskId ~= nil and Tools.listCheckpoints(taskId) or ({}) -- 1889
+end -- 1886
+local function getAgentStepCount(sessionId, taskId) -- 1996
+	local row = queryOne(("SELECT COUNT(*) FROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ? AND task_id = ?\n\t\t\tAND tool NOT IN (?, ?, ?, ?, ?)", { -- 1997
+		sessionId, -- 2002
+		taskId, -- 2003
+		"compress_memory", -- 2004
+		"merge_memory", -- 2005
+		"sub_agent_handoff", -- 2006
+		"questionnaire_answer", -- 2007
+		"message" -- 2008
+	}) -- 2008
+	return row and type(row[1]) == "number" and math.max(0, row[1]) or 0 -- 2011
+end -- 1996
+local function appendSystemStep(sessionId, taskId, tool, _systemType, reason, result, params, status) -- 2014
+	if status == nil then -- 2014
+		status = "DONE" -- 2022
+	end -- 2022
+	local step = getNextStepNumber(sessionId, taskId) -- 2024
+	upsertStep( -- 2025
+		sessionId, -- 2025
+		taskId, -- 2025
+		step, -- 2025
+		tool, -- 2025
+		{status = status, reason = reason, params = params, result = result} -- 2025
+	) -- 2025
+	return getStepItem(sessionId, taskId, step) -- 2031
+end -- 2014
+local function sanitizeStoredSteps(sessionId) -- 2098
+	DB:exec( -- 2099
+		((((((((("UPDATE " .. TABLE_STEP) .. "\n\t\tSET status = (\n\t\t\tCASE (\n\t\t\t\tSELECT status FROM ") .. TABLE_TASK) .. "\n\t\t\t\tWHERE id = ") .. TABLE_STEP) .. ".task_id\n\t\t\t)\n\t\t\t\tWHEN 'STOPPED' THEN 'STOPPED'\n\t\t\t\tELSE 'FAILED'\n\t\t\tEND\n\t\t),\n\t\tupdated_at = ?\n\t\tWHERE session_id = ?\n\t\t\tAND status IN ('PENDING', 'RUNNING')\n\t\t\tAND COALESCE((\n\t\t\t\tSELECT status FROM ") .. TABLE_TASK) .. "\n\t\t\t\tWHERE id = ") .. TABLE_STEP) .. ".task_id\n\t\t\t), '') <> 'RUNNING'", -- 2099
+		{ -- 2117
+			now(), -- 2117
+			sessionId -- 2117
+		} -- 2117
+	) -- 2117
+end -- 2098
+function ____exports.listSessions(projectRoot) -- 2461
+	local storage = requireAgentStorage() -- 2462
+	if not storage.success then -- 2462
+		return storage -- 2463
+	end -- 2463
+	if not isValidProjectRoot(projectRoot) then -- 2463
+		return {success = false, message = "invalid projectRoot"} -- 2464
+	end -- 2464
+	local sessions = __TS__ArrayMap( -- 2465
+		queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. " FROM ") .. TABLE_SESSION) .. "\n\t\tWHERE project_root = ? AND kind = 'main' ORDER BY updated_at DESC, id DESC", {projectRoot}) or ({}), -- 2465
+		function(____, row) return restorePendingQuestionnaireState(rowToSession(row)).session end -- 2469
+	) -- 2469
+	return {success = true, sessions = sessions} -- 2470
+end -- 2461
+function ____exports.deleteSessionsByProjectRoot(projectRoot) -- 2600
+	if projectRoot == "" or not Content:isAbsolutePath(projectRoot) then -- 2600
+		return {success = false, message = "invalid projectRoot"} -- 2602
+	end -- 2602
+	local rows = queryRows(("SELECT id FROM " .. TABLE_SESSION) .. " WHERE project_root = ?", {projectRoot}) or ({}) -- 2604
+	for ____, row in ipairs(rows) do -- 2605
+		local sessionId = type(row[1]) == "number" and row[1] or 0 -- 2606
+		if sessionId > 0 then -- 2606
+			deleteSessionRecords(sessionId) -- 2608
+		end -- 2608
+	end -- 2608
+	return {success = true, deleted = #rows} -- 2611
+end -- 2600
+function ____exports.renameSessionsByProjectRoot(oldRoot, newRoot) -- 2614
+	if oldRoot == "" or newRoot == "" or not Content:isAbsolutePath(oldRoot) or not Content:isAbsolutePath(newRoot) then -- 2614
+		return {success = false, message = "invalid projectRoot"} -- 2616
+	end -- 2616
+	local rows = queryRows("SELECT id, project_root, root_session_id FROM " .. TABLE_SESSION) or ({}) -- 2618
+	local renamed = 0 -- 2619
+	for ____, row in ipairs(rows) do -- 2620
+		local sessionId = type(row[1]) == "number" and row[1] or 0 -- 2621
+		local projectRoot = toStr(row[2]) -- 2622
+		local nextProjectRoot = rebaseProjectRoot(projectRoot, oldRoot, newRoot) -- 2623
+		if sessionId > 0 and nextProjectRoot then -- 2623
+			local rootSessionId = type(row[3]) == "number" and row[3] > 0 and row[3] or sessionId -- 2625
+			DB:exec( -- 2626
+				("UPDATE " .. TABLE_SESSION) .. " SET project_root = ?, title = ?, updated_at = ? WHERE id = ?", -- 2626
+				{ -- 2628
+					nextProjectRoot, -- 2628
+					Path:getFilename(nextProjectRoot), -- 2628
+					now(), -- 2628
+					sessionId -- 2628
+				} -- 2628
+			) -- 2628
+			renamed = renamed + 1 -- 2630
+		end -- 2630
+	end -- 2630
+	return {success = true, renamed = renamed} -- 2633
+end -- 2614
+function ____exports.getSession(sessionId, view) -- 2636
+	local session = getSessionItem(sessionId) -- 2637
+	if not session then -- 2637
+		return {success = false, message = "session not found"} -- 2639
+	end -- 2639
+	if followup.activeRuns[sessionId] == nil then -- 2639
+		followup.recover(session) -- 2641
+	end -- 2641
+	local restored = restorePendingQuestionnaireState(session) -- 2642
+	local normalizedSession = normalizeSessionRuntimeState(restored.session) -- 2643
+	local ____opt_145 = getSessionItem(sessionId) -- 2643
+	normalizedSession.pendingInputs = ____opt_145 and ____opt_145.pendingInputs -- 2644
+	local relatedSessions = listRelatedSessions(sessionId) -- 2645
+	sanitizeStoredSteps(sessionId) -- 2646
+	local firstMessageId = 0 -- 2647
+	local hasEarlierMessages = false -- 2648
+	if view then -- 2648
+		local limit = math.max( -- 2650
+			1, -- 2650
+			math.min( -- 2650
+				1000, -- 2650
+				math.floor(view.recentRounds) -- 2650
+			) -- 2650
+		) -- 2650
+		local requests = queryRows(("SELECT m.id FROM " .. TABLE_MESSAGE) .. " AS m WHERE m.session_id = ? AND m.role = 'user'\n    AND NOT EXISTS (SELECT 1 FROM agent.AgentSessionInput i WHERE i.message_id=m.id AND i.delivery='steer')\n\t\t\tORDER BY m.id DESC LIMIT ?", {sessionId, limit + 1}) or ({}) -- 2651
+		if #requests > limit then -- 2651
+			firstMessageId = requests[limit][1] -- 2657
+			hasEarlierMessages = true -- 2658
+		end -- 2658
+	end -- 2658
+	local messages = queryRows(("SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at\n\t\tFROM " .. TABLE_MESSAGE) .. "\n\t\tWHERE session_id = ? AND id >= ?\n\t\tORDER BY id ASC", {sessionId, firstMessageId}) or ({}) -- 2661
+	local steps = queryRows(((("SELECT id, session_id, task_id, step, tool, status, reason, reasoning_content, params_json, result_json, checkpoint_id, checkpoint_seq, files_json, created_at, updated_at\n\t\tFROM " .. TABLE_STEP) .. "\n\t\tWHERE session_id = ?\n\t\t\t") .. (view and view.currentTaskStepsOnly and "AND task_id = ?" or "")) .. "\n\t\t\tAND NOT (status IN ('FAILED', 'STOPPED') AND result_json = '')\n\t\tORDER BY task_id DESC, step ASC", view and view.currentTaskStepsOnly and ({sessionId, normalizedSession.currentTaskId or 0}) or ({sessionId})) or ({}) -- 2668
+	local ____relatedSessions_152 = relatedSessions -- 2680
+	local ____temp_151 -- 2681
+	if normalizedSession.kind == "sub" then -- 2681
+		____temp_151 = getSessionSpawnInfo(normalizedSession) -- 2681
+	else -- 2681
+		____temp_151 = nil -- 2681
 	end -- 2681
-	if getPendingQuestionnaire(sessionId) then -- 2681
-		return {success = false, message = "complete the pending questionnaire before changing work mode"} -- 2684
-	end -- 2684
-	if normalizedSession.workMode ~= workMode then -- 2684
-		DB:exec( -- 2687
-			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 2687
-			{ -- 2687
-				workMode, -- 2687
-				now(), -- 2687
-				sessionId -- 2687
-			} -- 2687
-		) -- 2687
-	end -- 2687
-	local updated = getSessionItem(sessionId) -- 2689
-	emitAgentSessionPatch(sessionId, {session = updated}) -- 2690
-	return { -- 2691
-		success = true, -- 2691
-		session = updated or __TS__ObjectAssign({}, normalizedSession, {workMode = workMode}) -- 2691
-	} -- 2691
-end -- 2674
-function ____exports.continuePrompt(sessionId, disabledAgentTools, llmConfigId, llmConfig) -- 2993
-	local session = getSessionItem(sessionId) -- 2994
-	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 2994
-		return {success = false, message = "project task admission is closed"} -- 2995
-	end -- 2995
-	if not session then -- 2995
-		return {success = false, message = "session not found"} -- 2997
-	end -- 2997
-	if getPendingQuestionnaire(sessionId) then -- 2997
-		return {success = false, message = "complete the pending questionnaire before continuing"} -- 2999
-	end -- 2999
-	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 2999
-		return {success = false, message = "session task is finalizing"} -- 3001
-	end -- 3001
-	if session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] ~= nil then -- 3001
-		return {success = false, message = "session task is still stopping"} -- 3004
-	end -- 3004
-	if session.currentTaskStatus ~= "FAILED" and session.currentTaskStatus ~= "STOPPED" then -- 3004
-		return {success = false, message = "session task is not continuable"} -- 3007
-	end -- 3007
-	if session.currentTaskId == nil then -- 3007
-		return {success = false, message = "session task not found"} -- 3010
-	end -- 3010
-	local resolved = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3012
-	if not resolved.success then -- 3012
-		return {success = false, message = resolved.message} -- 3013
+	return { -- 2677
+		success = true, -- 2678
+		session = normalizedSession, -- 2679
+		relatedSessions = ____relatedSessions_152, -- 2680
+		spawnInfo = ____temp_151, -- 2681
+		messages = __TS__ArrayMap( -- 2682
+			messages, -- 2682
+			function(____, row) return rowToMessage(row) end -- 2682
+		), -- 2682
+		hasEarlierMessages = hasEarlierMessages, -- 2683
+		steps = __TS__ArrayMap( -- 2684
+			steps, -- 2684
+			function(____, row) return rowToStep(row) end -- 2684
+		), -- 2684
+		checkpoints = listCurrentTaskCheckpoints(sessionId), -- 2685
+		pendingQuestionnaire = restored.questionnaire, -- 2686
+		hasActivePlan = Content:exist(Path( -- 2687
+			normalizedSession.projectRoot, -- 2687
+			AgentRuntimePolicy.getAgentPlanFile(normalizedSession.memoryScope) -- 2687
+		)) and Content:exist(Path( -- 2687
+			normalizedSession.projectRoot, -- 2688
+			AgentRuntimePolicy.getAgentProgressFile(normalizedSession.memoryScope) -- 2688
+		)) -- 2688
+	} -- 2688
+end -- 2636
+function ____exports.setWorkMode(sessionId, workMode) -- 2692
+	local session = getSessionItem(sessionId) -- 2693
+	if not session then -- 2693
+		return {success = false, message = "session not found"} -- 2694
+	end -- 2694
+	if session.kind ~= "main" then -- 2694
+		return {success = false, message = "Plan mode is only available for main sessions"} -- 2695
+	end -- 2695
+	if workMode ~= "code" and workMode ~= "plan" then -- 2695
+		return {success = false, message = "invalid work mode"} -- 2696
+	end -- 2696
+	local normalizedSession = normalizeSessionRuntimeState(session) -- 2697
+	if normalizedSession.currentTaskStatus == "RUNNING" or normalizedSession.currentTaskStatus == "WAITING_USER" then -- 2697
+		return {success = false, message = "work mode cannot change while the session is running or waiting for user feedback"} -- 2699
+	end -- 2699
+	if getPendingQuestionnaire(sessionId) then -- 2699
+		return {success = false, message = "complete the pending questionnaire before changing work mode"} -- 2702
+	end -- 2702
+	if normalizedSession.workMode ~= workMode then -- 2702
+		DB:exec( -- 2705
+			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 2705
+			{ -- 2705
+				workMode, -- 2705
+				now(), -- 2705
+				sessionId -- 2705
+			} -- 2705
+		) -- 2705
+	end -- 2705
+	local updated = getSessionItem(sessionId) -- 2707
+	emitAgentSessionPatch(sessionId, {session = updated}) -- 2708
+	return { -- 2709
+		success = true, -- 2709
+		session = updated or __TS__ObjectAssign({}, normalizedSession, {workMode = workMode}) -- 2709
+	} -- 2709
+end -- 2692
+function ____exports.continuePrompt(sessionId, disabledAgentTools, llmConfigId, llmConfig) -- 3011
+	local session = getSessionItem(sessionId) -- 3012
+	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3012
+		return {success = false, message = "project task admission is closed"} -- 3013
 	end -- 3013
-	followup.recover(session) -- 3014
-	local previousBinding = followup.bindings[sessionId] -- 3015
-	followup.bindings[sessionId] = {llmConfig = resolved.config, llmConfigId = llmConfigId} -- 3016
-	local taskId = session.currentTaskId -- 3017
-	local result = startPromptTask( -- 3018
-		session, -- 3019
-		"", -- 3020
-		nil, -- 3021
-		normalizeDisabledAgentTools(disabledAgentTools), -- 3022
-		{ -- 3023
-			workMode = session.workMode, -- 3024
-			persistUserMessage = false, -- 3025
-			resumeConversation = true, -- 3026
-			existingTaskId = taskId, -- 3027
-			initialStep = math.max( -- 3028
-				0, -- 3028
-				getNextStepNumber(session.id, taskId) - 1 -- 3028
-			), -- 3028
-			initialAgentStepCount = 0, -- 3032
-			llmConfigId = llmConfigId, -- 3033
-			llmConfig = resolved.config -- 3034
-		} -- 3034
-	) -- 3034
-	if result.success then -- 3034
-		for ____, input in ipairs(InputInbox.listInputs(sessionId)) do -- 3040
-			followup.configs[input.id] = resolved.config -- 3040
-		end -- 3040
-		InputInbox.mutateInput(sessionId, {action = "resume"}, "") -- 3041
-		followup.publish(sessionId) -- 3042
-	elseif previousBinding ~= nil then -- 3042
-		followup.bindings[sessionId] = previousBinding -- 3043
-	else -- 3043
-		__TS__Delete(followup.bindings, sessionId) -- 3044
-	end -- 3044
-	return result -- 3045
-end -- 2993
-function ____exports.finishSubSessionHandoff(sessionId, llmConfigId) -- 3231
-	local session = getSessionItem(sessionId) -- 3232
-	if not session then -- 3232
-		return {success = false, message = "session not found"} -- 3234
-	end -- 3234
-	if session.kind ~= "sub" then -- 3234
-		return {success = false, message = "only sub-agent sessions can be ended with handoff"} -- 3237
-	end -- 3237
-	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3237
-		return {success = false, message = "session task is finalizing"} -- 3240
-	end -- 3240
-	local normalizedSession = normalizeSessionRuntimeState(session) -- 3242
-	if normalizedSession.currentTaskStatus == "RUNNING" or session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] ~= nil then -- 3242
-		return {success = false, message = "stop the running sub-agent task before ending it with handoff"} -- 3247
-	end -- 3247
-	if normalizedSession.currentTaskStatus ~= "STOPPED" and normalizedSession.currentTaskStatus ~= "FAILED" then -- 3247
-		return {success = false, message = "only stopped or failed sub-agent sessions can be ended with handoff"} -- 3250
-	end -- 3250
-	local disabledAgentTools = AgentToolRegistry.getAllowedToolsForRole("sub") -- 3252
-	local prompt = getDefaultUseChineseResponse() and "请结束当前子任务并给出最终总结。不要再调用任何工具；用纯文本如实总结已完成内容、文件变更、验证状态和剩余问题。" or "End this sub task now and hand off the work already completed. Do not continue implementation, reading, searching, building, or validation. Use plain text only, without tools, to summarize completed work, file changes, validation status, and remaining issues from evidence already present in this session. Use outcome partial when unfinished, and do not claim unverified work as complete." -- 3253
-	return startPromptTask( -- 3256
-		session, -- 3256
-		prompt, -- 3256
-		nil, -- 3256
-		disabledAgentTools, -- 3256
-		{maxSteps = 1, forceSubAgentHandoff = true, llmConfigId = llmConfigId} -- 3256
-	) -- 3256
-end -- 3231
-function ____exports.resendPrompt(sessionId, messageId, prompt, disabledAgentTools, workMode, llmConfigId) -- 3263
-	local session = getSessionItem(sessionId) -- 3264
-	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3264
-		return {success = false, message = "project task admission is closed"} -- 3265
+	if not session then -- 3013
+		return {success = false, message = "session not found"} -- 3015
+	end -- 3015
+	if getPendingQuestionnaire(sessionId) then -- 3015
+		return {success = false, message = "complete the pending questionnaire before continuing"} -- 3017
+	end -- 3017
+	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3017
+		return {success = false, message = "session task is finalizing"} -- 3019
+	end -- 3019
+	if session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] ~= nil then -- 3019
+		return {success = false, message = "session task is still stopping"} -- 3022
+	end -- 3022
+	if session.currentTaskStatus ~= "FAILED" and session.currentTaskStatus ~= "STOPPED" then -- 3022
+		return {success = false, message = "session task is not continuable"} -- 3025
+	end -- 3025
+	if session.currentTaskId == nil then -- 3025
+		return {success = false, message = "session task not found"} -- 3028
+	end -- 3028
+	local resolved = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3030
+	if not resolved.success then -- 3030
+		return {success = false, message = resolved.message} -- 3031
+	end -- 3031
+	followup.recover(session) -- 3032
+	local previousBinding = followup.bindings[sessionId] -- 3033
+	followup.bindings[sessionId] = {llmConfig = resolved.config, llmConfigId = llmConfigId} -- 3034
+	local taskId = session.currentTaskId -- 3035
+	local result = startPromptTask( -- 3036
+		session, -- 3037
+		"", -- 3038
+		nil, -- 3039
+		normalizeDisabledAgentTools(disabledAgentTools), -- 3040
+		{ -- 3041
+			workMode = session.workMode, -- 3042
+			persistUserMessage = false, -- 3043
+			resumeConversation = true, -- 3044
+			existingTaskId = taskId, -- 3045
+			initialStep = math.max( -- 3046
+				0, -- 3046
+				getNextStepNumber(session.id, taskId) - 1 -- 3046
+			), -- 3046
+			initialAgentStepCount = 0, -- 3050
+			llmConfigId = llmConfigId, -- 3051
+			llmConfig = resolved.config -- 3052
+		} -- 3052
+	) -- 3052
+	if result.success then -- 3052
+		for ____, input in ipairs(InputInbox.listInputs(sessionId)) do -- 3058
+			followup.configs[input.id] = resolved.config -- 3058
+		end -- 3058
+		InputInbox.mutateInput(sessionId, {action = "resume"}, "") -- 3059
+		followup.publish(sessionId) -- 3060
+	elseif previousBinding ~= nil then -- 3060
+		followup.bindings[sessionId] = previousBinding -- 3061
+	else -- 3061
+		__TS__Delete(followup.bindings, sessionId) -- 3062
+	end -- 3062
+	return result -- 3063
+end -- 3011
+function ____exports.finishSubSessionHandoff(sessionId, llmConfigId) -- 3249
+	local session = getSessionItem(sessionId) -- 3250
+	if not session then -- 3250
+		return {success = false, message = "session not found"} -- 3252
+	end -- 3252
+	if session.kind ~= "sub" then -- 3252
+		return {success = false, message = "only sub-agent sessions can be ended with handoff"} -- 3255
+	end -- 3255
+	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3255
+		return {success = false, message = "session task is finalizing"} -- 3258
+	end -- 3258
+	local normalizedSession = normalizeSessionRuntimeState(session) -- 3260
+	if normalizedSession.currentTaskStatus == "RUNNING" or session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] ~= nil then -- 3260
+		return {success = false, message = "stop the running sub-agent task before ending it with handoff"} -- 3265
 	end -- 3265
-	if not session then -- 3265
-		return {success = false, message = "session not found"} -- 3267
-	end -- 3267
-	if #InputInbox.listInputs(sessionId) > 0 then -- 3267
-		return {success = false, message = "finish or remove pending messages before editing task history"} -- 3269
-	end -- 3269
-	if getPendingQuestionnaire(sessionId) then -- 3269
-		return {success = false, message = "complete the pending questionnaire before resending a prompt"} -- 3270
-	end -- 3270
-	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3270
-		return {success = false, message = "session task is finalizing"} -- 3272
-	end -- 3272
-	if session.currentTaskStatus == "RUNNING" and session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] then -- 3272
-		return {success = false, message = "session task is still running"} -- 3275
-	end -- 3275
-	local message = getMessageItem(messageId) -- 3277
-	if not message or message.sessionId ~= sessionId or message.role ~= "user" then -- 3277
-		return {success = false, message = "message not found"} -- 3279
-	end -- 3279
-	local latestUserRow = queryOne(("SELECT m.id FROM " .. TABLE_MESSAGE) .. " AS m\n  WHERE m.session_id = ? AND m.role = ? AND NOT EXISTS (\n   SELECT 1 FROM agent.AgentSessionInput i WHERE i.message_id=m.id AND i.delivery='steer')\n  ORDER BY m.id DESC LIMIT 1", {sessionId, "user"}) -- 3281
-	local latestUserMessageId = latestUserRow and type(latestUserRow[1]) == "number" and latestUserRow[1] or 0 -- 3288
-	if latestUserMessageId ~= messageId then -- 3288
-		return {success = false, message = "only the latest user prompt can be edited"} -- 3290
+	if normalizedSession.currentTaskStatus ~= "STOPPED" and normalizedSession.currentTaskStatus ~= "FAILED" then -- 3265
+		return {success = false, message = "only stopped or failed sub-agent sessions can be ended with handoff"} -- 3268
+	end -- 3268
+	local disabledAgentTools = AgentToolRegistry.getAllowedToolsForRole("sub") -- 3270
+	local prompt = getDefaultUseChineseResponse() and "请结束当前子任务并给出最终总结。不要再调用任何工具；用纯文本如实总结已完成内容、文件变更、验证状态和剩余问题。" or "End this sub task now and hand off the work already completed. Do not continue implementation, reading, searching, building, or validation. Use plain text only, without tools, to summarize completed work, file changes, validation status, and remaining issues from evidence already present in this session. Use outcome partial when unfinished, and do not claim unverified work as complete." -- 3271
+	return startPromptTask( -- 3274
+		session, -- 3274
+		prompt, -- 3274
+		nil, -- 3274
+		disabledAgentTools, -- 3274
+		{maxSteps = 1, forceSubAgentHandoff = true, llmConfigId = llmConfigId} -- 3274
+	) -- 3274
+end -- 3249
+function ____exports.resendPrompt(sessionId, messageId, prompt, disabledAgentTools, workMode, llmConfigId) -- 3281
+	local session = getSessionItem(sessionId) -- 3282
+	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3282
+		return {success = false, message = "project task admission is closed"} -- 3283
+	end -- 3283
+	if not session then -- 3283
+		return {success = false, message = "session not found"} -- 3285
+	end -- 3285
+	if #InputInbox.listInputs(sessionId) > 0 then -- 3285
+		return {success = false, message = "finish or remove pending messages before editing task history"} -- 3287
+	end -- 3287
+	if getPendingQuestionnaire(sessionId) then -- 3287
+		return {success = false, message = "complete the pending questionnaire before resending a prompt"} -- 3288
+	end -- 3288
+	if session.currentTaskFinalizing == true or session.currentTaskId ~= nil and finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3288
+		return {success = false, message = "session task is finalizing"} -- 3290
 	end -- 3290
-	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 3292
-	if normalizedPrompt == "" then -- 3292
-		return {success = false, message = "prompt is empty"} -- 3294
-	end -- 3294
-	local nextWorkMode = session.kind == "main" and normalizeWorkMode(workMode, session.workMode) or "code" -- 3296
-	if session.workMode ~= nextWorkMode then -- 3296
-		DB:exec( -- 3298
-			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 3298
-			{ -- 3298
-				nextWorkMode, -- 3298
-				now(), -- 3298
-				session.id -- 3298
-			} -- 3298
-		) -- 3298
-		session.workMode = nextWorkMode -- 3299
-	end -- 3299
-	local removedStepIds = clearSessionAfterMessage(sessionId, message) -- 3301
-	truncatePersistedSessionBeforeLatestUserPrompt(session) -- 3302
-	local result = startPromptTask( -- 3303
-		session, -- 3303
-		normalizedPrompt, -- 3303
-		messageId, -- 3303
-		normalizeDisabledAgentTools(disabledAgentTools), -- 3303
-		{workMode = nextWorkMode, llmConfigId = llmConfigId} -- 3303
-	) -- 3303
-	if result.success and #removedStepIds > 0 then -- 3303
-		emitAgentSessionPatch(sessionId, {removedStepIds = removedStepIds}) -- 3305
-	end -- 3305
-	return result -- 3307
-end -- 3263
-local function buildQuestionnaireResumeQuery(questionnaire, answers, status) -- 3312
-	if status == "dismissed" then -- 3312
-		return ("用户关闭了 Plan 模式调查问卷“" .. questionnaire.schema.title) .. "”，没有作答。请把未作答视为用户反馈并继续当前任务；不要机械地重复同一份问卷。" -- 3318
-	end -- 3318
-	return (("用户提交了 Plan 模式调查问卷“" .. questionnaire.schema.title) .. "”的回答。\n\n") .. buildQuestionnaireFeedbackDisplay(questionnaire, answers) -- 3320
-end -- 3312
-local function buildQuestionnaireAnswerResult(questionnaire, answers, status) -- 3323
-	if status == "dismissed" then -- 3323
-		return { -- 3329
-			success = true, -- 3330
-			status = "dismissed", -- 3331
-			source = "user", -- 3332
-			questionnaireId = questionnaire.id, -- 3333
-			title = questionnaire.schema.title, -- 3334
-			answers = {}, -- 3335
-			responses = {}, -- 3336
-			displayText = "用户关闭了调查问卷，未作答。", -- 3337
-			guidance = "The user dismissed this questionnaire without answering. Treat that as authoritative feedback and continue with reasonable assumptions where possible. Do not repeat the same questionnaire mechanically; ask again only when a materially different unresolved decision prevents useful progress." -- 3338
-		} -- 3338
-	end -- 3338
-	local responses = {} -- 3341
-	do -- 3341
-		local i = 0 -- 3342
-		while i < #questionnaire.schema.questions do -- 3342
-			do -- 3342
-				local question = questionnaire.schema.questions[i + 1] -- 3343
-				local answer = __TS__ArrayFind( -- 3344
-					answers, -- 3344
-					function(____, item) return item.questionId == question.id end -- 3344
-				) -- 3344
-				if not answer or answer.status == "skipped" then -- 3344
-					responses[#responses + 1] = {questionId = question.id, prompt = question.prompt, status = "skipped"} -- 3346
-					goto __continue602 -- 3351
-				end -- 3351
-				local selectedOptionLabels = {} -- 3353
-				do -- 3353
-					local j = 0 -- 3354
-					while j < #(answer.selectedOptionIds or ({})) do -- 3354
-						local optionId = (answer.selectedOptionIds or ({}))[j + 1] -- 3355
-						local option = __TS__ArrayFind( -- 3356
-							question.options or ({}), -- 3356
-							function(____, item) return item.id == optionId end -- 3356
-						) -- 3356
-						if option then -- 3356
-							selectedOptionLabels[#selectedOptionLabels + 1] = option.label -- 3357
-						end -- 3357
-						j = j + 1 -- 3354
-					end -- 3354
-				end -- 3354
-				responses[#responses + 1] = { -- 3359
-					questionId = question.id, -- 3360
-					prompt = question.prompt, -- 3361
-					status = "answered", -- 3362
-					selectedOptionIds = answer.selectedOptionIds or ({}), -- 3363
-					selectedOptionLabels = selectedOptionLabels, -- 3364
-					otherText = answer.otherText, -- 3365
-					text = answer.text -- 3366
-				} -- 3366
-			end -- 3366
-			::__continue602:: -- 3366
-			i = i + 1 -- 3342
-		end -- 3342
-	end -- 3342
-	return { -- 3369
-		success = true, -- 3370
-		status = "answered", -- 3371
-		source = "user", -- 3372
-		questionnaireId = questionnaire.id, -- 3373
-		title = questionnaire.schema.title, -- 3374
-		answers = answers, -- 3375
-		responses = responses, -- 3376
-		displayText = buildQuestionnaireFeedbackDisplay(questionnaire, answers), -- 3377
-		guidance = "These questionnaire answers were submitted by the user and are authoritative. Incorporate them into .agent/plan/PLAN.md and .agent/plan/PROGRESS.md before finish; use ask_user again only if a material product decision remains unresolved." -- 3378
-	} -- 3378
-end -- 3323
-local function replaceQuestionnaireToolResult(session, questionnaire, answers, status) -- 3404
-	local storage = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope) -- 3410
-	local persisted = storage:readSessionState() -- 3411
-	local messages = __TS__ArraySlice(persisted.messages) -- 3412
-	local toolResultIndex = -1 -- 3413
-	local existingResult -- 3414
-	do -- 3414
-		local i = #messages - 1 -- 3415
-		while i >= 0 do -- 3415
-			do -- 3415
-				local message = messages[i + 1] -- 3416
-				if message.role ~= "tool" or message.name ~= "ask_user" or type(message.content) ~= "string" then -- 3416
-					goto __continue622 -- 3417
-				end -- 3417
-				local decoded = safeJsonDecode(message.content) -- 3418
-				if not decoded or __TS__ArrayIsArray(decoded) or type(decoded) ~= "table" then -- 3418
-					goto __continue622 -- 3419
-				end -- 3419
-				local row = decoded -- 3420
-				if row.questionnaireId ~= questionnaire.id then -- 3420
-					goto __continue622 -- 3421
-				end -- 3421
-				toolResultIndex = i -- 3422
-				existingResult = row -- 3423
-				break -- 3424
-			end -- 3424
-			::__continue622:: -- 3424
-			i = i - 1 -- 3415
-		end -- 3415
-	end -- 3415
-	local result = buildQuestionnaireAnswerResult(questionnaire, answers, status) -- 3426
-	local guidance = {} -- 3427
-	if type(existingResult and existingResult.guidance) == "string" and __TS__StringTrim(existingResult.guidance) ~= "" then -- 3427
-		guidance[#guidance + 1] = existingResult.guidance -- 3429
-	end -- 3429
-	if type(result.guidance) == "string" and __TS__ArrayIndexOf(guidance, result.guidance) < 0 then -- 3429
-		guidance[#guidance + 1] = result.guidance -- 3432
-	end -- 3432
-	result.guidance = table.concat(guidance, "\n") -- 3434
-	if toolResultIndex < 0 then -- 3434
-		messages[#messages + 1] = { -- 3436
-			role = "user", -- 3437
-			content = "Questionnaire response recovered after its original tool result was compacted:\n" .. encodeJson(result) -- 3438
-		} -- 3438
-		toolResultIndex = #messages - 1 -- 3440
-	else -- 3440
-		messages[toolResultIndex + 1] = __TS__ObjectAssign( -- 3442
-			{}, -- 3442
-			messages[toolResultIndex + 1], -- 3443
-			{content = encodeJson(result)} -- 3442
-		) -- 3442
-	end -- 3442
-	local pairStartIndex = toolResultIndex -- 3448
-	local toolCallId = messages[toolResultIndex + 1].tool_call_id -- 3449
-	if toolCallId and toolCallId ~= "" then -- 3449
-		do -- 3449
-			local i = toolResultIndex - 1 -- 3451
-			while i >= 0 do -- 3451
-				do -- 3451
-					local message = messages[i + 1] -- 3452
-					if message.role ~= "assistant" or not message.tool_calls then -- 3452
-						goto __continue632 -- 3453
-					end -- 3453
-					if __TS__ArraySome( -- 3453
-						message.tool_calls, -- 3454
-						function(____, call) return call.id == toolCallId end -- 3454
-					) then -- 3454
-						pairStartIndex = i -- 3455
-						break -- 3456
-					end -- 3456
-				end -- 3456
-				::__continue632:: -- 3456
-				i = i - 1 -- 3451
-			end -- 3451
-		end -- 3451
-	end -- 3451
-	local lastConsolidatedIndex = toolResultIndex < persisted.lastConsolidatedIndex and math.min(persisted.lastConsolidatedIndex, pairStartIndex) or persisted.lastConsolidatedIndex -- 3460
-	local carryMessageIndex = type(persisted.carryMessageIndex) == "number" and persisted.carryMessageIndex < lastConsolidatedIndex and persisted.carryMessageIndex or nil -- 3463
-	storage:writeSessionState(messages, lastConsolidatedIndex, carryMessageIndex) -- 3467
-	upsertStep( -- 3469
-		session.id, -- 3469
-		questionnaire.taskId, -- 3469
-		questionnaire.step, -- 3469
-		"ask_user", -- 3469
-		{status = "DONE", result = result} -- 3469
-	) -- 3469
-	local answerStep = getNextStepNumber(session.id, questionnaire.taskId) -- 3473
-	upsertStep( -- 3474
-		session.id, -- 3474
-		questionnaire.taskId, -- 3474
-		answerStep, -- 3474
-		"questionnaire_answer", -- 3474
-		{status = "DONE", result = result} -- 3474
-	) -- 3474
-	return {success = true, answerStep = answerStep, result = result} -- 3478
-end -- 3404
-function ____exports.cancelQuestionnaire(sessionId, questionnaireId, llmConfigId, llmConfig) -- 3481
-	local session = getSessionItem(sessionId) -- 3482
-	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3482
-		return {success = false, message = "project task admission is closed"} -- 3483
-	end -- 3483
-	if not session then -- 3483
-		return {success = false, message = "session not found"} -- 3484
-	end -- 3484
-	if session.kind ~= "main" then -- 3484
-		return {success = false, message = "questionnaires are only available for main sessions"} -- 3485
-	end -- 3485
-	local questionnaire = getPendingQuestionnaire(sessionId) -- 3486
-	if not questionnaire or questionnaire.id ~= questionnaireId then -- 3486
-		return {success = false, message = "pending questionnaire not found or already handled"} -- 3488
-	end -- 3488
-	local llmConfigRes = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3490
-	if not llmConfigRes.success then -- 3490
-		return {success = false, message = llmConfigRes.message} -- 3491
-	end -- 3491
-	if not removePendingQuestionnaire(session) then -- 3491
-		return {success = false, message = "failed to consume questionnaire file"} -- 3492
-	end -- 3492
-	local replaced = replaceQuestionnaireToolResult(session, questionnaire, {}, "dismissed") -- 3493
-	if not replaced.success then -- 3493
-		savePendingQuestionnaire(session.projectRoot, questionnaire) -- 3495
-		return replaced -- 3496
-	end -- 3496
-	local t = now() -- 3498
-	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET work_mode = 'plan', updated_at = ? WHERE id = ?", {t, sessionId}) -- 3499
-	session.workMode = "plan" -- 3500
-	local result = startPromptTask( -- 3501
-		session, -- 3501
-		buildQuestionnaireResumeQuery(questionnaire, {}, "dismissed"), -- 3501
-		nil, -- 3501
-		{}, -- 3501
-		{ -- 3501
-			workMode = "plan", -- 3502
-			persistUserMessage = false, -- 3503
-			resumeConversation = true, -- 3504
-			existingTaskId = questionnaire.taskId, -- 3505
-			initialStep = replaced.answerStep, -- 3506
-			initialAgentStepCount = getAgentStepCount(session.id, questionnaire.taskId), -- 3507
-			llmConfig = llmConfigRes.config -- 3508
-		} -- 3508
-	) -- 3508
-	if not result.success then -- 3508
-		savePendingQuestionnaire(session.projectRoot, questionnaire) -- 3511
-		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 3512
-		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER") -- 3513
-		emitAgentSessionPatch( -- 3514
-			session.id, -- 3514
-			{ -- 3514
-				session = getSessionItem(session.id), -- 3515
-				pendingQuestionnaire = questionnaire -- 3516
-			} -- 3516
-		) -- 3516
-		return result -- 3518
-	end -- 3518
-	emitAgentSessionPatch( -- 3520
-		sessionId, -- 3520
-		{ -- 3520
-			session = getSessionItem(sessionId), -- 3521
-			pendingQuestionnaire = false -- 3522
-		} -- 3522
-	) -- 3522
-	return result -- 3524
-end -- 3481
-function ____exports.respondQuestionnaire(sessionId, questionnaireId, answers, llmConfigId, llmConfig) -- 3527
-	local session = getSessionItem(sessionId) -- 3528
-	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3528
-		return {success = false, message = "project task admission is closed"} -- 3529
-	end -- 3529
-	if not session then -- 3529
-		return {success = false, message = "session not found"} -- 3530
-	end -- 3530
-	if session.kind ~= "main" then -- 3530
-		return {success = false, message = "questionnaires are only available for main sessions"} -- 3531
-	end -- 3531
-	local questionnaire = getPendingQuestionnaire(sessionId) -- 3532
-	if not questionnaire or questionnaire.id ~= questionnaireId then -- 3532
-		return {success = false, message = "pending questionnaire not found"} -- 3533
-	end -- 3533
-	local validated = validateQuestionnaireAnswers(questionnaire.schema, answers) -- 3534
-	if not validated.success then -- 3534
-		return validated -- 3535
-	end -- 3535
-	local llmConfigRes = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3536
-	if not llmConfigRes.success then -- 3536
-		return {success = false, message = llmConfigRes.message} -- 3537
-	end -- 3537
-	local t = now() -- 3538
-	if not removePendingQuestionnaire(session) then -- 3538
-		return {success = false, message = "failed to consume questionnaire file"} -- 3539
-	end -- 3539
-	local replaced = replaceQuestionnaireToolResult(session, questionnaire, validated.answers, "answered") -- 3540
-	if not replaced.success then -- 3540
-		savePendingQuestionnaire(session.projectRoot, questionnaire) -- 3542
-		return replaced -- 3543
-	end -- 3543
-	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET work_mode = 'plan', updated_at = ? WHERE id = ?", {t, sessionId}) -- 3545
-	session.workMode = "plan" -- 3546
-	local result = startPromptTask( -- 3547
-		session, -- 3547
-		buildQuestionnaireResumeQuery(questionnaire, validated.answers, "answered"), -- 3547
-		nil, -- 3547
-		{}, -- 3547
-		{ -- 3547
-			workMode = "plan", -- 3548
-			persistUserMessage = false, -- 3549
-			resumeConversation = true, -- 3550
-			existingTaskId = questionnaire.taskId, -- 3551
-			initialStep = replaced.answerStep, -- 3552
-			initialAgentStepCount = getAgentStepCount(session.id, questionnaire.taskId), -- 3553
-			llmConfig = llmConfigRes.config -- 3554
-		} -- 3554
-	) -- 3554
-	if not result.success then -- 3554
-		savePendingQuestionnaire(session.projectRoot, questionnaire) -- 3557
-		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 3558
-		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER") -- 3559
-		emitAgentSessionPatch( -- 3560
-			session.id, -- 3560
-			{ -- 3560
-				session = getSessionItem(session.id), -- 3561
-				pendingQuestionnaire = questionnaire -- 3562
-			} -- 3562
-		) -- 3562
-		return result -- 3564
-	end -- 3564
-	emitAgentSessionPatch( -- 3566
-		sessionId, -- 3566
-		{ -- 3566
-			session = getSessionItem(sessionId), -- 3567
-			pendingQuestionnaire = false -- 3568
-		} -- 3568
-	) -- 3568
-	return result -- 3570
-end -- 3527
-function ____exports.stopSessionTask(sessionId) -- 3573
-	InputInbox.holdInputs(sessionId) -- 3574
-	followup.publish(sessionId) -- 3575
-	local session = getSessionItem(sessionId) -- 3576
-	if not session or session.currentTaskId == nil then -- 3576
-		return {success = false, message = "session task not found"} -- 3578
-	end -- 3578
-	if session.currentTaskFinalizing == true or finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3578
-		return {success = false, message = "session task is finalizing"} -- 3581
-	end -- 3581
-	streamUpdates:clear(sessionId, session.currentTaskId, App.runningTime) -- 3583
-	local normalizedSession = normalizeSessionRuntimeState(session) -- 3584
-	local localControl = activeLocalAgentControls[session.currentTaskId] -- 3585
-	if localControl ~= nil then -- 3585
-		localControl:stop() -- 3587
-		return {success = true, stopping = true} -- 3588
-	end -- 3588
-	local stopToken = activeStopTokens[session.currentTaskId] -- 3590
-	if stopToken == nil then -- 3590
-		if normalizedSession.currentTaskStatus == "STOPPED" then -- 3590
-			return {success = true, recovered = true} -- 3593
-		end -- 3593
-		return {success = false, message = "task is not running"} -- 3595
-	end -- 3595
-	if stopToken.stopped then -- 3595
-		return {success = true, stopping = true} -- 3598
-	end -- 3598
-	stopToken.stopped = true -- 3600
-	stopToken.reason = getDefaultUseChineseResponse() and "用户已中断" or "stopped by user" -- 3601
-	return {success = true, stopping = true} -- 3605
-end -- 3573
-function ____exports.getCurrentTaskId(sessionId) -- 3608
-	local ____opt_229 = getSessionItem(sessionId) -- 3608
-	return ____opt_229 and ____opt_229.currentTaskId -- 3609
-end -- 3608
+	if session.currentTaskStatus == "RUNNING" and session.currentTaskId ~= nil and activeStopTokens[session.currentTaskId] then -- 3290
+		return {success = false, message = "session task is still running"} -- 3293
+	end -- 3293
+	local message = getMessageItem(messageId) -- 3295
+	if not message or message.sessionId ~= sessionId or message.role ~= "user" then -- 3295
+		return {success = false, message = "message not found"} -- 3297
+	end -- 3297
+	local latestUserRow = queryOne(("SELECT m.id FROM " .. TABLE_MESSAGE) .. " AS m\n  WHERE m.session_id = ? AND m.role = ? AND NOT EXISTS (\n   SELECT 1 FROM agent.AgentSessionInput i WHERE i.message_id=m.id AND i.delivery='steer')\n  ORDER BY m.id DESC LIMIT 1", {sessionId, "user"}) -- 3299
+	local latestUserMessageId = latestUserRow and type(latestUserRow[1]) == "number" and latestUserRow[1] or 0 -- 3306
+	if latestUserMessageId ~= messageId then -- 3306
+		return {success = false, message = "only the latest user prompt can be edited"} -- 3308
+	end -- 3308
+	local normalizedPrompt = normalizePromptTextSafe(prompt) -- 3310
+	if normalizedPrompt == "" then -- 3310
+		return {success = false, message = "prompt is empty"} -- 3312
+	end -- 3312
+	local nextWorkMode = session.kind == "main" and normalizeWorkMode(workMode, session.workMode) or "code" -- 3314
+	if session.workMode ~= nextWorkMode then -- 3314
+		DB:exec( -- 3316
+			("UPDATE " .. TABLE_SESSION) .. " SET work_mode = ?, updated_at = ? WHERE id = ?", -- 3316
+			{ -- 3316
+				nextWorkMode, -- 3316
+				now(), -- 3316
+				session.id -- 3316
+			} -- 3316
+		) -- 3316
+		session.workMode = nextWorkMode -- 3317
+	end -- 3317
+	local removedStepIds = clearSessionAfterMessage(sessionId, message) -- 3319
+	truncatePersistedSessionBeforeLatestUserPrompt(session) -- 3320
+	local result = startPromptTask( -- 3321
+		session, -- 3321
+		normalizedPrompt, -- 3321
+		messageId, -- 3321
+		normalizeDisabledAgentTools(disabledAgentTools), -- 3321
+		{workMode = nextWorkMode, llmConfigId = llmConfigId} -- 3321
+	) -- 3321
+	if result.success and #removedStepIds > 0 then -- 3321
+		emitAgentSessionPatch(sessionId, {removedStepIds = removedStepIds}) -- 3323
+	end -- 3323
+	return result -- 3325
+end -- 3281
+local function buildQuestionnaireResumeQuery(questionnaire, answers, status) -- 3330
+	if status == "dismissed" then -- 3330
+		return ("用户关闭了 Plan 模式调查问卷“" .. questionnaire.schema.title) .. "”，没有作答。请把未作答视为用户反馈并继续当前任务；不要机械地重复同一份问卷。" -- 3336
+	end -- 3336
+	return (("用户提交了 Plan 模式调查问卷“" .. questionnaire.schema.title) .. "”的回答。\n\n") .. buildQuestionnaireFeedbackDisplay(questionnaire, answers) -- 3338
+end -- 3330
+local function buildQuestionnaireAnswerResult(questionnaire, answers, status) -- 3341
+	if status == "dismissed" then -- 3341
+		return { -- 3347
+			success = true, -- 3348
+			status = "dismissed", -- 3349
+			source = "user", -- 3350
+			questionnaireId = questionnaire.id, -- 3351
+			title = questionnaire.schema.title, -- 3352
+			answers = {}, -- 3353
+			responses = {}, -- 3354
+			displayText = "用户关闭了调查问卷，未作答。", -- 3355
+			guidance = "The user dismissed this questionnaire without answering. Treat that as authoritative feedback and continue with reasonable assumptions where possible. Do not repeat the same questionnaire mechanically; ask again only when a materially different unresolved decision prevents useful progress." -- 3356
+		} -- 3356
+	end -- 3356
+	local responses = {} -- 3359
+	do -- 3359
+		local i = 0 -- 3360
+		while i < #questionnaire.schema.questions do -- 3360
+			do -- 3360
+				local question = questionnaire.schema.questions[i + 1] -- 3361
+				local answer = __TS__ArrayFind( -- 3362
+					answers, -- 3362
+					function(____, item) return item.questionId == question.id end -- 3362
+				) -- 3362
+				if not answer or answer.status == "skipped" then -- 3362
+					responses[#responses + 1] = {questionId = question.id, prompt = question.prompt, status = "skipped"} -- 3364
+					goto __continue606 -- 3369
+				end -- 3369
+				local selectedOptionLabels = {} -- 3371
+				do -- 3371
+					local j = 0 -- 3372
+					while j < #(answer.selectedOptionIds or ({})) do -- 3372
+						local optionId = (answer.selectedOptionIds or ({}))[j + 1] -- 3373
+						local option = __TS__ArrayFind( -- 3374
+							question.options or ({}), -- 3374
+							function(____, item) return item.id == optionId end -- 3374
+						) -- 3374
+						if option then -- 3374
+							selectedOptionLabels[#selectedOptionLabels + 1] = option.label -- 3375
+						end -- 3375
+						j = j + 1 -- 3372
+					end -- 3372
+				end -- 3372
+				responses[#responses + 1] = { -- 3377
+					questionId = question.id, -- 3378
+					prompt = question.prompt, -- 3379
+					status = "answered", -- 3380
+					selectedOptionIds = answer.selectedOptionIds or ({}), -- 3381
+					selectedOptionLabels = selectedOptionLabels, -- 3382
+					otherText = answer.otherText, -- 3383
+					text = answer.text -- 3384
+				} -- 3384
+			end -- 3384
+			::__continue606:: -- 3384
+			i = i + 1 -- 3360
+		end -- 3360
+	end -- 3360
+	local ____questionnaire_id_234 = questionnaire.id -- 3391
+	local ____questionnaire_schema_title_235 = questionnaire.schema.title -- 3392
+	local ____answers_236 = answers -- 3393
+	local ____responses_237 = responses -- 3394
+	local ____buildQuestionnaireFeedbackDisplay_result_238 = buildQuestionnaireFeedbackDisplay(questionnaire, answers) -- 3395
+	local ____AgentRuntimePolicy_getAgentPlanFile_229 = AgentRuntimePolicy.getAgentPlanFile -- 3396
+	local ____opt_227 = getSessionItem(questionnaire.sessionId) -- 3396
+	local ____AgentRuntimePolicy_getAgentPlanFile_229_result_233 = ____AgentRuntimePolicy_getAgentPlanFile_229(____opt_227 and ____opt_227.memoryScope) -- 3396
+	local ____AgentRuntimePolicy_getAgentProgressFile_232 = AgentRuntimePolicy.getAgentProgressFile -- 3396
+	local ____opt_230 = getSessionItem(questionnaire.sessionId) -- 3396
+	return { -- 3387
+		success = true, -- 3388
+		status = "answered", -- 3389
+		source = "user", -- 3390
+		questionnaireId = ____questionnaire_id_234, -- 3391
+		title = ____questionnaire_schema_title_235, -- 3392
+		answers = ____answers_236, -- 3393
+		responses = ____responses_237, -- 3394
+		displayText = ____buildQuestionnaireFeedbackDisplay_result_238, -- 3395
+		guidance = ((("These questionnaire answers were submitted by the user and are authoritative. Incorporate them into " .. ____AgentRuntimePolicy_getAgentPlanFile_229_result_233) .. " and ") .. ____AgentRuntimePolicy_getAgentProgressFile_232(____opt_230 and ____opt_230.memoryScope)) .. " before finish; use ask_user again only if a material product decision remains unresolved." -- 3396
+	} -- 3396
+end -- 3341
+local function replaceQuestionnaireToolResult(session, questionnaire, answers, status) -- 3422
+	local storage = __TS__New(DualLayerStorage, session.projectRoot, session.memoryScope) -- 3428
+	local persisted = storage:readSessionState() -- 3429
+	local messages = __TS__ArraySlice(persisted.messages) -- 3430
+	local toolResultIndex = -1 -- 3431
+	local existingResult -- 3432
+	do -- 3432
+		local i = #messages - 1 -- 3433
+		while i >= 0 do -- 3433
+			do -- 3433
+				local message = messages[i + 1] -- 3434
+				if message.role ~= "tool" or message.name ~= "ask_user" or type(message.content) ~= "string" then -- 3434
+					goto __continue626 -- 3435
+				end -- 3435
+				local decoded = safeJsonDecode(message.content) -- 3436
+				if not decoded or __TS__ArrayIsArray(decoded) or type(decoded) ~= "table" then -- 3436
+					goto __continue626 -- 3437
+				end -- 3437
+				local row = decoded -- 3438
+				if row.questionnaireId ~= questionnaire.id then -- 3438
+					goto __continue626 -- 3439
+				end -- 3439
+				toolResultIndex = i -- 3440
+				existingResult = row -- 3441
+				break -- 3442
+			end -- 3442
+			::__continue626:: -- 3442
+			i = i - 1 -- 3433
+		end -- 3433
+	end -- 3433
+	local result = buildQuestionnaireAnswerResult(questionnaire, answers, status) -- 3444
+	local guidance = {} -- 3445
+	if type(existingResult and existingResult.guidance) == "string" and __TS__StringTrim(existingResult.guidance) ~= "" then -- 3445
+		guidance[#guidance + 1] = existingResult.guidance -- 3447
+	end -- 3447
+	if type(result.guidance) == "string" and __TS__ArrayIndexOf(guidance, result.guidance) < 0 then -- 3447
+		guidance[#guidance + 1] = result.guidance -- 3450
+	end -- 3450
+	result.guidance = table.concat(guidance, "\n") -- 3452
+	if toolResultIndex < 0 then -- 3452
+		messages[#messages + 1] = { -- 3454
+			role = "user", -- 3455
+			content = "Questionnaire response recovered after its original tool result was compacted:\n" .. encodeJson(result) -- 3456
+		} -- 3456
+		toolResultIndex = #messages - 1 -- 3458
+	else -- 3458
+		messages[toolResultIndex + 1] = __TS__ObjectAssign( -- 3460
+			{}, -- 3460
+			messages[toolResultIndex + 1], -- 3461
+			{content = encodeJson(result)} -- 3460
+		) -- 3460
+	end -- 3460
+	local pairStartIndex = toolResultIndex -- 3466
+	local toolCallId = messages[toolResultIndex + 1].tool_call_id -- 3467
+	if toolCallId and toolCallId ~= "" then -- 3467
+		do -- 3467
+			local i = toolResultIndex - 1 -- 3469
+			while i >= 0 do -- 3469
+				do -- 3469
+					local message = messages[i + 1] -- 3470
+					if message.role ~= "assistant" or not message.tool_calls then -- 3470
+						goto __continue636 -- 3471
+					end -- 3471
+					if __TS__ArraySome( -- 3471
+						message.tool_calls, -- 3472
+						function(____, call) return call.id == toolCallId end -- 3472
+					) then -- 3472
+						pairStartIndex = i -- 3473
+						break -- 3474
+					end -- 3474
+				end -- 3474
+				::__continue636:: -- 3474
+				i = i - 1 -- 3469
+			end -- 3469
+		end -- 3469
+	end -- 3469
+	local lastConsolidatedIndex = toolResultIndex < persisted.lastConsolidatedIndex and math.min(persisted.lastConsolidatedIndex, pairStartIndex) or persisted.lastConsolidatedIndex -- 3478
+	local carryMessageIndex = type(persisted.carryMessageIndex) == "number" and persisted.carryMessageIndex < lastConsolidatedIndex and persisted.carryMessageIndex or nil -- 3481
+	storage:writeSessionState(messages, lastConsolidatedIndex, carryMessageIndex) -- 3485
+	upsertStep( -- 3487
+		session.id, -- 3487
+		questionnaire.taskId, -- 3487
+		questionnaire.step, -- 3487
+		"ask_user", -- 3487
+		{status = "DONE", result = result} -- 3487
+	) -- 3487
+	local answerStep = getNextStepNumber(session.id, questionnaire.taskId) -- 3491
+	upsertStep( -- 3492
+		session.id, -- 3492
+		questionnaire.taskId, -- 3492
+		answerStep, -- 3492
+		"questionnaire_answer", -- 3492
+		{status = "DONE", result = result} -- 3492
+	) -- 3492
+	return {success = true, answerStep = answerStep, result = result} -- 3496
+end -- 3422
+function ____exports.cancelQuestionnaire(sessionId, questionnaireId, llmConfigId, llmConfig) -- 3499
+	local session = getSessionItem(sessionId) -- 3500
+	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3500
+		return {success = false, message = "project task admission is closed"} -- 3501
+	end -- 3501
+	if not session then -- 3501
+		return {success = false, message = "session not found"} -- 3502
+	end -- 3502
+	if session.kind ~= "main" then -- 3502
+		return {success = false, message = "questionnaires are only available for main sessions"} -- 3503
+	end -- 3503
+	local questionnaire = getPendingQuestionnaire(sessionId) -- 3504
+	if not questionnaire or questionnaire.id ~= questionnaireId then -- 3504
+		return {success = false, message = "pending questionnaire not found or already handled"} -- 3506
+	end -- 3506
+	local llmConfigRes = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3508
+	if not llmConfigRes.success then -- 3508
+		return {success = false, message = llmConfigRes.message} -- 3509
+	end -- 3509
+	if not removePendingQuestionnaire(session) then -- 3509
+		return {success = false, message = "failed to consume questionnaire file"} -- 3510
+	end -- 3510
+	local replaced = replaceQuestionnaireToolResult(session, questionnaire, {}, "dismissed") -- 3511
+	if not replaced.success then -- 3511
+		savePendingQuestionnaire(session, questionnaire) -- 3513
+		return replaced -- 3514
+	end -- 3514
+	local t = now() -- 3516
+	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET work_mode = 'plan', updated_at = ? WHERE id = ?", {t, sessionId}) -- 3517
+	session.workMode = "plan" -- 3518
+	local result = startPromptTask( -- 3519
+		session, -- 3519
+		buildQuestionnaireResumeQuery(questionnaire, {}, "dismissed"), -- 3519
+		nil, -- 3519
+		{}, -- 3519
+		{ -- 3519
+			workMode = "plan", -- 3520
+			persistUserMessage = false, -- 3521
+			resumeConversation = true, -- 3522
+			existingTaskId = questionnaire.taskId, -- 3523
+			initialStep = replaced.answerStep, -- 3524
+			initialAgentStepCount = getAgentStepCount(session.id, questionnaire.taskId), -- 3525
+			llmConfig = llmConfigRes.config -- 3526
+		} -- 3526
+	) -- 3526
+	if not result.success then -- 3526
+		savePendingQuestionnaire(session, questionnaire) -- 3529
+		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 3530
+		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER") -- 3531
+		emitAgentSessionPatch( -- 3532
+			session.id, -- 3532
+			{ -- 3532
+				session = getSessionItem(session.id), -- 3533
+				pendingQuestionnaire = questionnaire -- 3534
+			} -- 3534
+		) -- 3534
+		return result -- 3536
+	end -- 3536
+	emitAgentSessionPatch( -- 3538
+		sessionId, -- 3538
+		{ -- 3538
+			session = getSessionItem(sessionId), -- 3539
+			pendingQuestionnaire = false -- 3540
+		} -- 3540
+	) -- 3540
+	return result -- 3542
+end -- 3499
+function ____exports.respondQuestionnaire(sessionId, questionnaireId, answers, llmConfigId, llmConfig) -- 3545
+	local session = getSessionItem(sessionId) -- 3546
+	if session and isProjectTaskAdmissionClosed(session.projectRoot) then -- 3546
+		return {success = false, message = "project task admission is closed"} -- 3547
+	end -- 3547
+	if not session then -- 3547
+		return {success = false, message = "session not found"} -- 3548
+	end -- 3548
+	if session.kind ~= "main" then -- 3548
+		return {success = false, message = "questionnaires are only available for main sessions"} -- 3549
+	end -- 3549
+	local questionnaire = getPendingQuestionnaire(sessionId) -- 3550
+	if not questionnaire or questionnaire.id ~= questionnaireId then -- 3550
+		return {success = false, message = "pending questionnaire not found"} -- 3551
+	end -- 3551
+	local validated = validateQuestionnaireAnswers(questionnaire.schema, answers) -- 3552
+	if not validated.success then -- 3552
+		return validated -- 3553
+	end -- 3553
+	local llmConfigRes = llmConfig and ({success = true, config = llmConfig}) or getLLMConfig(llmConfigId) -- 3554
+	if not llmConfigRes.success then -- 3554
+		return {success = false, message = llmConfigRes.message} -- 3555
+	end -- 3555
+	local t = now() -- 3556
+	if not removePendingQuestionnaire(session) then -- 3556
+		return {success = false, message = "failed to consume questionnaire file"} -- 3557
+	end -- 3557
+	local replaced = replaceQuestionnaireToolResult(session, questionnaire, validated.answers, "answered") -- 3558
+	if not replaced.success then -- 3558
+		savePendingQuestionnaire(session, questionnaire) -- 3560
+		return replaced -- 3561
+	end -- 3561
+	DB:exec(("UPDATE " .. TABLE_SESSION) .. " SET work_mode = 'plan', updated_at = ? WHERE id = ?", {t, sessionId}) -- 3563
+	session.workMode = "plan" -- 3564
+	local result = startPromptTask( -- 3565
+		session, -- 3565
+		buildQuestionnaireResumeQuery(questionnaire, validated.answers, "answered"), -- 3565
+		nil, -- 3565
+		{}, -- 3565
+		{ -- 3565
+			workMode = "plan", -- 3566
+			persistUserMessage = false, -- 3567
+			resumeConversation = true, -- 3568
+			existingTaskId = questionnaire.taskId, -- 3569
+			initialStep = replaced.answerStep, -- 3570
+			initialAgentStepCount = getAgentStepCount(session.id, questionnaire.taskId), -- 3571
+			llmConfig = llmConfigRes.config -- 3572
+		} -- 3572
+	) -- 3572
+	if not result.success then -- 3572
+		savePendingQuestionnaire(session, questionnaire) -- 3575
+		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER") -- 3576
+		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER") -- 3577
+		emitAgentSessionPatch( -- 3578
+			session.id, -- 3578
+			{ -- 3578
+				session = getSessionItem(session.id), -- 3579
+				pendingQuestionnaire = questionnaire -- 3580
+			} -- 3580
+		) -- 3580
+		return result -- 3582
+	end -- 3582
+	emitAgentSessionPatch( -- 3584
+		sessionId, -- 3584
+		{ -- 3584
+			session = getSessionItem(sessionId), -- 3585
+			pendingQuestionnaire = false -- 3586
+		} -- 3586
+	) -- 3586
+	return result -- 3588
+end -- 3545
+function ____exports.stopSessionTask(sessionId) -- 3591
+	InputInbox.holdInputs(sessionId) -- 3592
+	followup.publish(sessionId) -- 3593
+	local session = getSessionItem(sessionId) -- 3594
+	if not session or session.currentTaskId == nil then -- 3594
+		return {success = false, message = "session task not found"} -- 3596
+	end -- 3596
+	if session.currentTaskFinalizing == true or finalizingSubSessionTaskIds[session.currentTaskId] == true then -- 3596
+		return {success = false, message = "session task is finalizing"} -- 3599
+	end -- 3599
+	streamUpdates:clear(sessionId, session.currentTaskId, App.runningTime) -- 3601
+	local normalizedSession = normalizeSessionRuntimeState(session) -- 3602
+	local localControl = activeLocalAgentControls[session.currentTaskId] -- 3603
+	if localControl ~= nil then -- 3603
+		localControl:stop() -- 3605
+		return {success = true, stopping = true} -- 3606
+	end -- 3606
+	local stopToken = activeStopTokens[session.currentTaskId] -- 3608
+	if stopToken == nil then -- 3608
+		if normalizedSession.currentTaskStatus == "STOPPED" then -- 3608
+			return {success = true, recovered = true} -- 3611
+		end -- 3611
+		return {success = false, message = "task is not running"} -- 3613
+	end -- 3613
+	if stopToken.stopped then -- 3613
+		return {success = true, stopping = true} -- 3616
+	end -- 3616
+	stopToken.stopped = true -- 3618
+	stopToken.reason = getDefaultUseChineseResponse() and "用户已中断" or "stopped by user" -- 3619
+	return {success = true, stopping = true} -- 3623
+end -- 3591
+function ____exports.getCurrentTaskId(sessionId) -- 3626
+	local ____opt_241 = getSessionItem(sessionId) -- 3626
+	return ____opt_241 and ____opt_241.currentTaskId -- 3627
+end -- 3626
 --- Trusted host lifecycle only. Quiescent does not mean persisted or resumable.
-function ____exports.beginProjectTaskQuiescence(sessionId) -- 3613
-	local owner = getSessionItem(sessionId) -- 3614
-	if not owner then -- 3614
-		return {success = false, message = "session not found"} -- 3615
-	end -- 3615
-	local projectRoot = owner.projectRoot -- 3616
-	local release = holdProjectTaskAdmission(projectRoot) -- 3617
-	local closed = false -- 3618
-	return { -- 3619
-		success = true, -- 3620
-		projectRoot = projectRoot, -- 3621
-		close = function() -- 3622
-			if not closed then -- 3622
-				closed = true -- 3622
-				release() -- 3622
-			end -- 3622
-		end, -- 3622
-		poll = function() -- 3623
-			if closed then -- 3623
-				return {success = false, message = "quiescence handle closed"} -- 3624
-			end -- 3624
-			local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. " FROM ") .. TABLE_SESSION) .. " WHERE project_root = ? ORDER BY id ASC", {projectRoot}) -- 3625
-			if not rows then -- 3625
-				return {success = false, message = "failed to inspect project tasks"} -- 3626
-			end -- 3626
-			local pending = {} -- 3627
-			for ____, row in ipairs(rows) do -- 3628
-				do -- 3628
-					local session = rowToSession(row) -- 3629
-					local taskId = session.currentTaskId -- 3630
-					if taskId == nil then -- 3630
-						goto __continue670 -- 3631
-					end -- 3631
-					local finalizing = finalizingSubSessionTaskIds[taskId] == true -- 3632
-					if not finalizing and activeStopTokens[taskId] == nil and session.currentTaskStatus ~= "RUNNING" then -- 3632
-						goto __continue670 -- 3633
-					end -- 3633
-					local result = finalizing and ({success = false, message = "session task is finalizing"}) or ____exports.stopSessionTask(session.id) -- 3635
-					local ____session_id_232 = session.id -- 3636
-					local ____taskId_233 = taskId -- 3636
-					local ____finalizing_234 = finalizing -- 3636
-					local ____result_success_235 = result.success -- 3636
-					local ____result_success_231 -- 3636
-					if result.success then -- 3636
-						____result_success_231 = nil -- 3636
-					else -- 3636
-						____result_success_231 = result.message -- 3636
-					end -- 3636
-					pending[#pending + 1] = { -- 3636
-						sessionId = ____session_id_232, -- 3636
-						taskId = ____taskId_233, -- 3636
-						finalizing = ____finalizing_234, -- 3636
-						stopRequested = ____result_success_235, -- 3636
-						message = ____result_success_231 -- 3636
-					} -- 3636
-				end -- 3636
-				::__continue670:: -- 3636
-			end -- 3636
-			return {success = true, quiescent = #pending == 0, pending = pending} -- 3640
-		end -- 3623
-	} -- 3623
-end -- 3613
-function ____exports.validateTaskAccess(sessionId, taskId) -- 3645
-	local session = getSessionItem(sessionId) -- 3646
-	if not session then -- 3646
-		return {success = false, message = "session not found"} -- 3647
-	end -- 3647
-	if taskId <= 0 or __TS__ArrayIndexOf( -- 3647
-		getSessionOperableTaskIds(sessionId), -- 3648
-		taskId -- 3648
-	) < 0 then -- 3648
-		return {success = false, message = "task is not operable for this session"} -- 3649
-	end -- 3649
-	return {success = true, session = session} -- 3651
-end -- 3645
-function ____exports.validateCheckpointAccess(sessionId, checkpointId) -- 3654
-	if checkpointId <= 0 then -- 3654
-		return {success = false, message = "invalid checkpointId"} -- 3656
-	end -- 3656
-	local checkpoint = Tools.getCheckpoint(checkpointId) -- 3658
-	if not checkpoint then -- 3658
-		return {success = false, message = "checkpoint not found"} -- 3660
-	end -- 3660
-	local taskAccess = ____exports.validateTaskAccess(sessionId, checkpoint.taskId) -- 3662
-	if not taskAccess.success then -- 3662
-		return taskAccess -- 3663
-	end -- 3663
-	return {success = true, session = taskAccess.session, checkpoint = checkpoint} -- 3664
-end -- 3654
-function ____exports.listRunningSessions() -- 3667
-	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE current_task_status = ?\n\t\tORDER BY updated_at DESC, id DESC", {"RUNNING"}) or ({}) -- 3668
-	local sessions = {} -- 3675
-	do -- 3675
-		local i = 0 -- 3676
-		while i < #rows do -- 3676
-			local session = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 3677
-			if session.currentTaskStatus == "RUNNING" then -- 3677
-				sessions[#sessions + 1] = session -- 3679
-			end -- 3679
-			i = i + 1 -- 3676
-		end -- 3676
-	end -- 3676
-	return {success = true, sessions = sessions} -- 3682
-end -- 3667
-return ____exports -- 3667
+function ____exports.beginProjectTaskQuiescence(sessionId) -- 3631
+	local owner = getSessionItem(sessionId) -- 3632
+	if not owner then -- 3632
+		return {success = false, message = "session not found"} -- 3633
+	end -- 3633
+	local projectRoot = owner.projectRoot -- 3634
+	local release = holdProjectTaskAdmission(projectRoot) -- 3635
+	local closed = false -- 3636
+	return { -- 3637
+		success = true, -- 3638
+		projectRoot = projectRoot, -- 3639
+		close = function() -- 3640
+			if not closed then -- 3640
+				closed = true -- 3640
+				release() -- 3640
+			end -- 3640
+		end, -- 3640
+		poll = function() -- 3641
+			if closed then -- 3641
+				return {success = false, message = "quiescence handle closed"} -- 3642
+			end -- 3642
+			local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. " FROM ") .. TABLE_SESSION) .. " WHERE project_root = ? ORDER BY id ASC", {projectRoot}) -- 3643
+			if not rows then -- 3643
+				return {success = false, message = "failed to inspect project tasks"} -- 3644
+			end -- 3644
+			local pending = {} -- 3645
+			for ____, row in ipairs(rows) do -- 3646
+				do -- 3646
+					local session = rowToSession(row) -- 3647
+					local taskId = session.currentTaskId -- 3648
+					if taskId == nil then -- 3648
+						goto __continue674 -- 3649
+					end -- 3649
+					local finalizing = finalizingSubSessionTaskIds[taskId] == true -- 3650
+					if not finalizing and activeStopTokens[taskId] == nil and session.currentTaskStatus ~= "RUNNING" then -- 3650
+						goto __continue674 -- 3651
+					end -- 3651
+					local result = finalizing and ({success = false, message = "session task is finalizing"}) or ____exports.stopSessionTask(session.id) -- 3653
+					local ____session_id_244 = session.id -- 3654
+					local ____taskId_245 = taskId -- 3654
+					local ____finalizing_246 = finalizing -- 3654
+					local ____result_success_247 = result.success -- 3654
+					local ____result_success_243 -- 3654
+					if result.success then -- 3654
+						____result_success_243 = nil -- 3654
+					else -- 3654
+						____result_success_243 = result.message -- 3654
+					end -- 3654
+					pending[#pending + 1] = { -- 3654
+						sessionId = ____session_id_244, -- 3654
+						taskId = ____taskId_245, -- 3654
+						finalizing = ____finalizing_246, -- 3654
+						stopRequested = ____result_success_247, -- 3654
+						message = ____result_success_243 -- 3654
+					} -- 3654
+				end -- 3654
+				::__continue674:: -- 3654
+			end -- 3654
+			return {success = true, quiescent = #pending == 0, pending = pending} -- 3658
+		end -- 3641
+	} -- 3641
+end -- 3631
+function ____exports.validateTaskAccess(sessionId, taskId) -- 3663
+	local session = getSessionItem(sessionId) -- 3664
+	if not session then -- 3664
+		return {success = false, message = "session not found"} -- 3665
+	end -- 3665
+	if taskId <= 0 or __TS__ArrayIndexOf( -- 3665
+		getSessionOperableTaskIds(sessionId), -- 3666
+		taskId -- 3666
+	) < 0 then -- 3666
+		return {success = false, message = "task is not operable for this session"} -- 3667
+	end -- 3667
+	return {success = true, session = session} -- 3669
+end -- 3663
+function ____exports.validateCheckpointAccess(sessionId, checkpointId) -- 3672
+	if checkpointId <= 0 then -- 3672
+		return {success = false, message = "invalid checkpointId"} -- 3674
+	end -- 3674
+	local checkpoint = Tools.getCheckpoint(checkpointId) -- 3676
+	if not checkpoint then -- 3676
+		return {success = false, message = "checkpoint not found"} -- 3678
+	end -- 3678
+	local taskAccess = ____exports.validateTaskAccess(sessionId, checkpoint.taskId) -- 3680
+	if not taskAccess.success then -- 3680
+		return taskAccess -- 3681
+	end -- 3681
+	return {success = true, session = taskAccess.session, checkpoint = checkpoint} -- 3682
+end -- 3672
+function ____exports.listRunningSessions() -- 3685
+	local rows = queryRows(((("SELECT " .. SESSION_SELECT_COLUMNS) .. "\n\t\tFROM ") .. TABLE_SESSION) .. "\n\t\tWHERE current_task_status = ?\n\t\tORDER BY updated_at DESC, id DESC", {"RUNNING"}) or ({}) -- 3686
+	local sessions = {} -- 3693
+	do -- 3693
+		local i = 0 -- 3694
+		while i < #rows do -- 3694
+			local session = normalizeSessionRuntimeState(rowToSession(rows[i + 1])) -- 3695
+			if session.currentTaskStatus == "RUNNING" then -- 3695
+				sessions[#sessions + 1] = session -- 3697
+			end -- 3697
+			i = i + 1 -- 3694
+		end -- 3694
+	end -- 3694
+	return {success = true, sessions = sessions} -- 3700
+end -- 3685
+return ____exports -- 3685

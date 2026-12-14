@@ -458,295 +458,308 @@ function buildAgentSystemPrompt(shared) -- 1533
 	if skillsSection ~= "" then -- 1557
 		sections[#sections + 1] = skillsSection -- 1559
 	end -- 1559
-	return table.concat(sections, "\n\n") -- 1561
-end -- 1561
-function buildSkillsSection(shared) -- 1564
-	if shared.skills == nil or shared.skills.loader == nil then -- 1564
-		return "" -- 1566
-	end -- 1566
-	return shared.skills.loader:buildSkillsPromptSection() -- 1568
-end -- 1568
-function hasConversationUserTurn(shared) -- 1614
-	return __TS__ArraySome( -- 1616
-		getActiveConversationMessages(shared), -- 1616
-		function(____, message) return message.role == "user" and message.memoryContext ~= true end -- 1617
-	) -- 1617
-end -- 1617
-function getUnconsolidatedMessages(shared) -- 1622
-	return projectMessagesForLLMContext(sanitizeMessagesForLLMInput(getActiveConversationMessages(shared))) -- 1625
-end -- 1625
-function isFinalDecisionTurn(shared) -- 1628
-	return isFinalAgentDecisionTurn(shared.agentStepCount, shared.maxSteps) -- 1629
-end -- 1629
-function getFinalDecisionTurnPrompt(shared) -- 1632
-	if shared.role == "sub" then -- 1632
-		return shared.useChineseResponse and "当前已到达本子任务的最后处理轮次。不要再调用工具，请直接用纯文本给出最终答复；如实区分已完成且有证据的内容、未验证或未完成的项目以及建议的下一步，不要把部分结果描述为全部完成。" or "This is the final processing turn for the task. Do not call another tool; return the final user-facing answer as plain text. Clearly distinguish completed work with evidence, unverified or unfinished items, and the recommended next action. Do not describe partial work as fully complete." -- 1634
-	end -- 1634
-	return shared.useChineseResponse and "当前已到达本 task 的最后处理轮次。不要再调用工具，请直接用 plain text 向用户给出最终答复；如实区分已完成且有证据的内容、未验证或未完成的项目以及建议的下一步，不要把部分结果描述为全部完成。" or "This is the final processing turn for the task. Do not call another tool; return the final user-facing answer as plain text. Clearly distinguish completed work with evidence, unverified or unfinished items, and the recommended next action. Do not describe partial work as fully complete." -- 1638
-end -- 1638
-function buildDecisionMessages(shared, lastError, attempt, lastRaw, consumeResumeCheckpoint, pendingUserPrompt) -- 1643
-	if attempt == nil then -- 1643
-		attempt = 1 -- 1646
-	end -- 1646
-	if consumeResumeCheckpoint == nil then -- 1646
-		consumeResumeCheckpoint = true -- 1648
+	return table.concat( -- 1561
+		__TS__StringSplit( -- 1561
+			table.concat( -- 1561
+				__TS__StringSplit( -- 1561
+					table.concat(sections, "\n\n"), -- 1561
+					".agent/plan" -- 1562
+				), -- 1562
+				AgentRuntimePolicy.getAgentPlanDir(shared.memoryScope) or "," -- 1562
+			), -- 1562
+			".agent/main" -- 1563
+		), -- 1563
+		".agent/" .. shared.memoryScope or "," -- 1563
+	) -- 1563
+end -- 1563
+function buildSkillsSection(shared) -- 1566
+	if shared.skills == nil or shared.skills.loader == nil then -- 1566
+		return "" -- 1568
+	end -- 1568
+	return shared.skills.loader:buildSkillsPromptSection() -- 1570
+end -- 1570
+function hasConversationUserTurn(shared) -- 1616
+	return __TS__ArraySome( -- 1618
+		getActiveConversationMessages(shared), -- 1618
+		function(____, message) return message.role == "user" and message.memoryContext ~= true end -- 1619
+	) -- 1619
+end -- 1619
+function getUnconsolidatedMessages(shared) -- 1624
+	return projectMessagesForLLMContext(sanitizeMessagesForLLMInput(getActiveConversationMessages(shared))) -- 1627
+end -- 1627
+function isFinalDecisionTurn(shared) -- 1630
+	return isFinalAgentDecisionTurn(shared.agentStepCount, shared.maxSteps) -- 1631
+end -- 1631
+function getFinalDecisionTurnPrompt(shared) -- 1634
+	if shared.role == "sub" then -- 1634
+		return shared.useChineseResponse and "当前已到达本子任务的最后处理轮次。不要再调用工具，请直接用纯文本给出最终答复；如实区分已完成且有证据的内容、未验证或未完成的项目以及建议的下一步，不要把部分结果描述为全部完成。" or "This is the final processing turn for the task. Do not call another tool; return the final user-facing answer as plain text. Clearly distinguish completed work with evidence, unverified or unfinished items, and the recommended next action. Do not describe partial work as fully complete." -- 1636
+	end -- 1636
+	return shared.useChineseResponse and "当前已到达本 task 的最后处理轮次。不要再调用工具，请直接用 plain text 向用户给出最终答复；如实区分已完成且有证据的内容、未验证或未完成的项目以及建议的下一步，不要把部分结果描述为全部完成。" or "This is the final processing turn for the task. Do not call another tool; return the final user-facing answer as plain text. Clearly distinguish completed work with evidence, unverified or unfinished items, and the recommended next action. Do not describe partial work as fully complete." -- 1640
+end -- 1640
+function buildDecisionMessages(shared, lastError, attempt, lastRaw, consumeResumeCheckpoint, pendingUserPrompt) -- 1645
+	if attempt == nil then -- 1645
+		attempt = 1 -- 1648
 	end -- 1648
-	if pendingUserPrompt == nil then -- 1648
-		pendingUserPrompt = "" -- 1649
-	end -- 1649
-	local systemPrompt = buildAgentSystemPrompt(shared) -- 1651
-	local tailSections = {} -- 1652
-	if shared.resumeCheckpointPending == true then -- 1652
-		local activeUserInstruction = type(shared.carryMessageIndex) == "number" and shared.agentStepCount == 0 and " The active carried user instruction is newer than the compressed checkpoint and takes precedence." or "" -- 1658
-		tailSections[#tailSections + 1] = "Resume after compression: continue from the Session Summary's Active Checkpoint without restarting discovery." .. activeUserInstruction -- 1662
-	end -- 1662
-	if shared.pendingTruncationRecovery == true then -- 1662
-		tailSections[#tailSections + 1] = "The previous assistant response reached the output limit before producing a complete tool call. Its incomplete tool call was discarded. Continue now with exactly one complete tool call using bounded arguments and minimal reasoning. Do not repeat the truncated payload." -- 1665
-	end -- 1665
-	if consumeResumeCheckpoint then -- 1665
-		shared.resumeCheckpointPending = false -- 1668
-		shared.pendingTruncationRecovery = false -- 1669
-	end -- 1669
-	if AgentConfig.AGENT_DEFAULTS.memorySharedPrefixHandoff then -- 1669
-		tailSections[#tailSections + 1] = "# Runtime validation ledger (authoritative last-observed state; saved changes are not passed tests)\n" .. toJson( -- 1676
-			validationState(shared.workflow), -- 1676
-			false -- 1676
-		) -- 1676
-	end -- 1676
-	local messages = { -- 1678
-		{role = "system", content = systemPrompt}, -- 1679
-		table.unpack(getUnconsolidatedMessages(shared)) -- 1680
-	} -- 1680
-	if pendingUserPrompt ~= "" then -- 1680
-		messages[#messages + 1] = {role = "user", content = pendingUserPrompt} -- 1683
-	end -- 1683
-	messages = AgentUtils.ensureConversationUserMessage( -- 1685
-		messages, -- 1685
-		pendingUserPrompt ~= "" or hasConversationUserTurn(shared) -- 1685
-	) -- 1685
-	if isFinalDecisionTurn(shared) then -- 1685
-		tailSections[#tailSections + 1] = getFinalDecisionTurnPrompt(shared) -- 1687
-	end -- 1687
-	if lastError and lastError ~= "" then -- 1687
-		local retryHeader = replacePromptVars(shared.promptPack.toolCallingRetryPrompt, {LAST_ERROR = lastError}) -- 1690
-		if (string.find(lastError, "truncated by max tokens", nil, true) or 0) - 1 >= 0 then -- 1690
-			retryHeader = retryHeader .. "\nThe previous response exceeded the output limit and no recoverable edit result was available. Do not repeat the same payload. Immediately emit one complete tool call with bounded arguments and minimal reasoning." -- 1692
-		end -- 1692
-		messages[#messages + 1] = { -- 1694
-			role = "user", -- 1695
-			content = (((retryHeader .. "\n\n\t\tRetry attempt: ") .. tostring(attempt)) .. ".\n\tThe next reply must differ from the previously rejected output.\n\t") .. (lastRaw and lastRaw ~= "" and "Last rejected output summary: " .. truncateText(lastRaw, 300) or "") -- 1696
-		} -- 1696
-	end -- 1696
-	if #tailSections > 0 then -- 1696
-		messages[#messages + 1] = { -- 1704
-			role = "user", -- 1705
-			content = table.concat(tailSections, "\n\n") -- 1706
-		} -- 1706
-	end -- 1706
-	return messages -- 1709
-end -- 1709
-function createAgentToolExecutionContext(shared, action) -- 2168
-	local function takeVisionContext(text, maxChars) -- 2172
-		local value = __TS__StringTrim(text) -- 2173
-		local next = utf8.offset(value, maxChars + 1) -- 2174
-		return next == nil and value or string.sub(value, 1, next - 1) -- 2175
-	end -- 2172
-	local contextParts = {} -- 2177
-	if action.tool == "analyze_image" then -- 2177
-		__TS__ArrayPush( -- 2179
-			contextParts, -- 2179
-			"Original task goal:\n" .. takeVisionContext(shared.userQuery, 1800), -- 2180
-			__TS__StringTrim(action.reason) ~= "" and "Current Agent stage:\n" .. takeVisionContext(action.reason, 800) or "" -- 2181
-		) -- 2181
-		local changeSet = Tools.summarizeTaskChangeSet(shared.taskId) -- 2183
-		if changeSet.success and #changeSet.files > 0 then -- 2183
-			local changedFiles = __TS__ArrayMap( -- 2185
-				__TS__ArraySlice(changeSet.files, 0, 12), -- 2185
-				function(____, item) return (item.op .. ": ") .. item.path end -- 2185
-			) -- 2185
-			contextParts[#contextParts + 1] = "Relevant files changed in this task:\n" .. table.concat(changedFiles, "\n") -- 2186
-		end -- 2186
-	end -- 2186
-	return { -- 2189
-		sessionId = shared.sessionId, -- 2190
-		taskId = shared.taskId, -- 2191
-		step = action.step, -- 2192
-		workingDir = shared.workingDir, -- 2193
-		visionBinding = shared.visionBinding, -- 2194
-		visionTaskContext = table.concat( -- 2195
-			__TS__ArrayFilter( -- 2195
-				contextParts, -- 2195
-				function(____, item) return item ~= "" end -- 2195
-			), -- 2195
-			"\n\n" -- 2195
-		), -- 2195
-		role = shared.role, -- 2196
-		workMode = shared.workMode, -- 2197
-		useChineseResponse = shared.useChineseResponse, -- 2198
-		disabledAgentTools = shared.disabledAgentTools, -- 2199
-		cancellation = { -- 2200
-			stopToken = shared.stopToken, -- 2201
-			isCancelled = function() return shared.stopToken.stopped end, -- 2202
-			reason = function() return shared.stopToken.stopped and getCancelledReason(shared) or nil end -- 2203
-		}, -- 2203
-		emitProgress = function(____, result) -- 2205
-			emitAgentEvent(shared, { -- 2206
-				type = "tool_progress", -- 2207
-				sessionId = shared.sessionId, -- 2208
-				taskId = shared.taskId, -- 2209
-				step = action.step, -- 2210
-				tool = action.tool, -- 2211
-				result = result -- 2212
-			}) -- 2212
-		end, -- 2205
-		services = { -- 2215
-			spawnSubAgent = shared.spawnSubAgent ~= nil and (function(____, request) return shared.spawnSubAgent(request) end) or nil, -- 2216
-			listSubAgents = shared.listSubAgents ~= nil and (function(____, request) return shared.listSubAgents(request) end) or nil, -- 2217
-			publishQuestionnaire = shared.publishQuestionnaire ~= nil and (function(____, request) return shared.publishQuestionnaire({sessionId = request.sessionId, taskId = request.taskId, step = request.step, schema = request.schema}) end) or nil -- 2218
-		}, -- 2218
-		workflow = shared.workflow -- 2227
-	} -- 2227
-end -- 2227
-function executeToolAction(shared, action) -- 2231
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2231
-		if action.providerToolName == "context_handoff" and action.preExecutionFailure == nil then -- 2231
-			if shared.pendingPrefixCheckpoint then -- 2231
-				action.execution = {status = "FAILED"} -- 2234
-				return ____awaiter_resolve(nil, {success = false, code = "MULTIPLE_HANDOFFS", message = "One checkpoint per batch; first checkpoint retained"}) -- 2234
-			end -- 2234
-			local boundary = #shared.messages -- 2237
-			do -- 2237
-				local i = #shared.messages - 1 -- 2238
-				while i >= 0 do -- 2238
-					local ____opt_95 = shared.messages[i + 1].tool_calls -- 2238
-					if ____opt_95 and __TS__ArraySome( -- 2238
-						shared.messages[i + 1].tool_calls, -- 2239
-						function(____, call) return call.id == action.toolCallId end -- 2239
-					) then -- 2239
-						boundary = i -- 2240
-						break -- 2241
-					end -- 2241
-					i = i - 1 -- 2238
-				end -- 2238
-			end -- 2238
-			shared.pendingPrefixCheckpoint = {summary = action.params.summary, boundary = boundary} -- 2244
-			action.execution = {status = "DONE"} -- 2245
-			return ____awaiter_resolve(nil, {success = true, message = "Checkpoint queued; batch tool results remain active and authoritative"}) -- 2245
-		end -- 2245
-		if action.preExecutionFailure ~= nil then -- 2245
-			action.execution = {status = "FAILED"} -- 2249
-			return ____awaiter_resolve(nil, {success = false, code = action.preExecutionFailure.code, message = action.preExecutionFailure.message}) -- 2249
-		end -- 2249
-		if shared.workflow.resumeRequiredTool ~= nil and action.tool == shared.workflow.resumeRequiredTool then -- 2249
-			shared.workflow.resumeRequiredTool = nil -- 2257
-			shared.resumeCheckpointPending = false -- 2258
-		end -- 2258
-		local execution = __TS__Await(executeRegisteredAgentTool({ -- 2260
-			tool = action.tool, -- 2261
-			input = action.params, -- 2262
-			context = createAgentToolExecutionContext(shared, action), -- 2263
-			schemaContext = {searchDoraDocLimitMax = AgentConfig.AGENT_LIMITS.searchDoraDocLimitMax} -- 2264
-		})) -- 2264
-		action.control = execution.control -- 2266
-		action.execution = execution.execution -- 2267
-		if action.tool == "analyze_image" then -- 2267
-			local total = getVisionTaskUsage(shared.taskId) -- 2269
-			if execution.output.requestIssued == true then -- 2269
-				total.requestCount = total.requestCount + 1 -- 2270
-			end -- 2270
-			local usage = execution.output.usage -- 2271
-			if usage and type(usage.prompt_tokens) == "number" and type(usage.completion_tokens) == "number" then -- 2271
-				total.reportedRequests = total.reportedRequests + 1 -- 2273
-				total.inputTokens = total.inputTokens + usage.prompt_tokens -- 2274
-				total.outputTokens = total.outputTokens + usage.completion_tokens -- 2275
-				total.totalTokens = total.totalTokens + (usage.total_tokens or usage.prompt_tokens + usage.completion_tokens) -- 2276
-			end -- 2276
-			emitAgentEvent(shared, { -- 2278
-				type = "metrics_updated", -- 2278
-				sessionId = shared.sessionId, -- 2278
-				taskId = shared.taskId, -- 2278
-				step = action.step, -- 2278
-				metrics = {visionUsage = total} -- 2278
-			}) -- 2278
-		elseif action.tool == "execute_command" then -- 2278
-			local capture = execution.output.visionCapture -- 2280
-			if capture and type(capture.batchCount) == "number" and type(capture.frameCount) == "number" then -- 2280
-				local total = getVisionTaskUsage(shared.taskId) -- 2282
-				total.captureBatchCount = total.captureBatchCount + capture.batchCount -- 2283
-				total.captureFrameCount = total.captureFrameCount + capture.frameCount -- 2284
-				emitAgentEvent(shared, { -- 2285
-					type = "metrics_updated", -- 2285
-					sessionId = shared.sessionId, -- 2285
-					taskId = shared.taskId, -- 2285
-					step = action.step, -- 2285
-					metrics = {visionUsage = total} -- 2285
-				}) -- 2285
-			end -- 2285
-		end -- 2285
-		return ____awaiter_resolve(nil, execution.output) -- 2285
-	end) -- 2285
-end -- 2285
-function runPrefixDevelopmentCalls(shared, message, chain) -- 2586
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2586
-		local decisions = __TS__ArrayMap( -- 2587
-			message.tool_calls or ({}), -- 2587
-			function(____, c) -- 2587
-				local ____parseAndValidateToolCallDecision_105 = parseAndValidateToolCallDecision -- 2587
-				local ____shared_103 = shared -- 2587
-				local ____opt_99 = c["function"] -- 2587
-				local ____temp_104 = ____opt_99 and ____opt_99.name or "" -- 2587
-				local ____opt_101 = c["function"] -- 2587
-				return ____parseAndValidateToolCallDecision_105( -- 2587
-					____shared_103, -- 2587
-					____temp_104, -- 2587
-					____opt_101 and ____opt_101.arguments or "", -- 2587
-					c.id, -- 2587
-					message.content -- 2587
-				) -- 2587
-			end -- 2587
-		) -- 2587
-		if #decisions == 0 then -- 2587
-			return ____awaiter_resolve(nil) -- 2587
-		end -- 2587
-		local node = __TS__New(MainDecisionAgent, 1, 0) -- 2589
-		__TS__Await(node:post(shared, nil, {success = true, kind = "batch", decisions = decisions, content = message.content})) -- 2590
-		local actions = shared.pendingToolActions or ({}) -- 2591
-		for ____, action in ipairs(actions) do -- 2592
-			action.prefixRecoveryChain = chain -- 2592
-		end -- 2592
-		local batch = __TS__New(BatchToolAction, 1, 0) -- 2593
-		__TS__Await(batch:exec({shared = shared, actions = actions})) -- 2594
-		shared.pendingToolActions = nil -- 2595
-		persistHistoryState(shared) -- 2596
-	end) -- 2596
-end -- 2596
-function emitAgentTaskFinishEvent(shared, success, message) -- 2622
-	local completion = shared.completion or AgentUtils.normalizeAgentCompletionReport({outcome = success and "completed" or "blocked", knownIssues = success and ({}) or ({message})}) -- 2623
-	local result = success and ({ -- 2627
-		success = true, -- 2629
-		taskId = shared.taskId, -- 2630
-		message = message, -- 2631
-		steps = shared.step, -- 2632
-		completion = completion -- 2633
-	}) or ({ -- 2633
-		success = false, -- 2636
-		taskId = shared.taskId, -- 2637
-		message = message, -- 2638
-		steps = shared.step, -- 2639
-		completion = completion -- 2640
-	}) -- 2640
-	emitAgentEvent(shared, { -- 2642
-		type = "task_finished", -- 2643
-		sessionId = shared.sessionId, -- 2644
-		taskId = shared.taskId, -- 2645
-		success = result.success, -- 2646
-		message = result.message, -- 2647
-		steps = result.steps, -- 2648
-		completion = result.completion, -- 2649
-		budgetExhausted = completion.budgetExhausted -- 2650
-	}) -- 2650
-	return result -- 2652
-end -- 2652
+	if consumeResumeCheckpoint == nil then -- 1648
+		consumeResumeCheckpoint = true -- 1650
+	end -- 1650
+	if pendingUserPrompt == nil then -- 1650
+		pendingUserPrompt = "" -- 1651
+	end -- 1651
+	local systemPrompt = buildAgentSystemPrompt(shared) -- 1653
+	local tailSections = {} -- 1654
+	if shared.resumeCheckpointPending == true then -- 1654
+		local activeUserInstruction = type(shared.carryMessageIndex) == "number" and shared.agentStepCount == 0 and " The active carried user instruction is newer than the compressed checkpoint and takes precedence." or "" -- 1660
+		tailSections[#tailSections + 1] = "Resume after compression: continue from the Session Summary's Active Checkpoint without restarting discovery." .. activeUserInstruction -- 1664
+	end -- 1664
+	if shared.pendingTruncationRecovery == true then -- 1664
+		tailSections[#tailSections + 1] = "The previous assistant response reached the output limit before producing a complete tool call. Its incomplete tool call was discarded. Continue now with exactly one complete tool call using bounded arguments and minimal reasoning. Do not repeat the truncated payload." -- 1667
+	end -- 1667
+	if consumeResumeCheckpoint then -- 1667
+		shared.resumeCheckpointPending = false -- 1670
+		shared.pendingTruncationRecovery = false -- 1671
+	end -- 1671
+	if AgentConfig.AGENT_DEFAULTS.memorySharedPrefixHandoff then -- 1671
+		tailSections[#tailSections + 1] = "# Runtime validation ledger (authoritative last-observed state; saved changes are not passed tests)\n" .. toJson( -- 1678
+			validationState(shared.workflow), -- 1678
+			false -- 1678
+		) -- 1678
+	end -- 1678
+	local messages = { -- 1680
+		{role = "system", content = systemPrompt}, -- 1681
+		table.unpack(getUnconsolidatedMessages(shared)) -- 1682
+	} -- 1682
+	if pendingUserPrompt ~= "" then -- 1682
+		messages[#messages + 1] = {role = "user", content = pendingUserPrompt} -- 1685
+	end -- 1685
+	messages = AgentUtils.ensureConversationUserMessage( -- 1687
+		messages, -- 1687
+		pendingUserPrompt ~= "" or hasConversationUserTurn(shared) -- 1687
+	) -- 1687
+	if isFinalDecisionTurn(shared) then -- 1687
+		tailSections[#tailSections + 1] = getFinalDecisionTurnPrompt(shared) -- 1689
+	end -- 1689
+	if lastError and lastError ~= "" then -- 1689
+		local retryHeader = replacePromptVars(shared.promptPack.toolCallingRetryPrompt, {LAST_ERROR = lastError}) -- 1692
+		if (string.find(lastError, "truncated by max tokens", nil, true) or 0) - 1 >= 0 then -- 1692
+			retryHeader = retryHeader .. "\nThe previous response exceeded the output limit and no recoverable edit result was available. Do not repeat the same payload. Immediately emit one complete tool call with bounded arguments and minimal reasoning." -- 1694
+		end -- 1694
+		messages[#messages + 1] = { -- 1696
+			role = "user", -- 1697
+			content = (((retryHeader .. "\n\n\t\tRetry attempt: ") .. tostring(attempt)) .. ".\n\tThe next reply must differ from the previously rejected output.\n\t") .. (lastRaw and lastRaw ~= "" and "Last rejected output summary: " .. truncateText(lastRaw, 300) or "") -- 1698
+		} -- 1698
+	end -- 1698
+	if #tailSections > 0 then -- 1698
+		messages[#messages + 1] = { -- 1706
+			role = "user", -- 1707
+			content = table.concat(tailSections, "\n\n") -- 1708
+		} -- 1708
+	end -- 1708
+	return messages -- 1711
+end -- 1711
+function createAgentToolExecutionContext(shared, action) -- 2170
+	local function takeVisionContext(text, maxChars) -- 2174
+		local value = __TS__StringTrim(text) -- 2175
+		local next = utf8.offset(value, maxChars + 1) -- 2176
+		return next == nil and value or string.sub(value, 1, next - 1) -- 2177
+	end -- 2174
+	local contextParts = {} -- 2179
+	if action.tool == "analyze_image" then -- 2179
+		__TS__ArrayPush( -- 2181
+			contextParts, -- 2181
+			"Original task goal:\n" .. takeVisionContext(shared.userQuery, 1800), -- 2182
+			__TS__StringTrim(action.reason) ~= "" and "Current Agent stage:\n" .. takeVisionContext(action.reason, 800) or "" -- 2183
+		) -- 2183
+		local changeSet = Tools.summarizeTaskChangeSet(shared.taskId) -- 2185
+		if changeSet.success and #changeSet.files > 0 then -- 2185
+			local changedFiles = __TS__ArrayMap( -- 2187
+				__TS__ArraySlice(changeSet.files, 0, 12), -- 2187
+				function(____, item) return (item.op .. ": ") .. item.path end -- 2187
+			) -- 2187
+			contextParts[#contextParts + 1] = "Relevant files changed in this task:\n" .. table.concat(changedFiles, "\n") -- 2188
+		end -- 2188
+	end -- 2188
+	return { -- 2191
+		sessionId = shared.sessionId, -- 2192
+		taskId = shared.taskId, -- 2193
+		step = action.step, -- 2194
+		workingDir = shared.workingDir, -- 2195
+		memoryScope = shared.memoryScope, -- 2196
+		visionBinding = shared.visionBinding, -- 2197
+		visionTaskContext = table.concat( -- 2198
+			__TS__ArrayFilter( -- 2198
+				contextParts, -- 2198
+				function(____, item) return item ~= "" end -- 2198
+			), -- 2198
+			"\n\n" -- 2198
+		), -- 2198
+		role = shared.role, -- 2199
+		workMode = shared.workMode, -- 2200
+		useChineseResponse = shared.useChineseResponse, -- 2201
+		disabledAgentTools = shared.disabledAgentTools, -- 2202
+		cancellation = { -- 2203
+			stopToken = shared.stopToken, -- 2204
+			isCancelled = function() return shared.stopToken.stopped end, -- 2205
+			reason = function() return shared.stopToken.stopped and getCancelledReason(shared) or nil end -- 2206
+		}, -- 2206
+		emitProgress = function(____, result) -- 2208
+			emitAgentEvent(shared, { -- 2209
+				type = "tool_progress", -- 2210
+				sessionId = shared.sessionId, -- 2211
+				taskId = shared.taskId, -- 2212
+				step = action.step, -- 2213
+				tool = action.tool, -- 2214
+				result = result -- 2215
+			}) -- 2215
+		end, -- 2208
+		services = { -- 2218
+			spawnSubAgent = shared.spawnSubAgent ~= nil and (function(____, request) return shared.spawnSubAgent(request) end) or nil, -- 2219
+			listSubAgents = shared.listSubAgents ~= nil and (function(____, request) return shared.listSubAgents(request) end) or nil, -- 2220
+			publishQuestionnaire = shared.publishQuestionnaire ~= nil and (function(____, request) return shared.publishQuestionnaire({sessionId = request.sessionId, taskId = request.taskId, step = request.step, schema = request.schema}) end) or nil -- 2221
+		}, -- 2221
+		workflow = shared.workflow -- 2230
+	} -- 2230
+end -- 2230
+function executeToolAction(shared, action) -- 2234
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2234
+		if action.providerToolName == "context_handoff" and action.preExecutionFailure == nil then -- 2234
+			if shared.pendingPrefixCheckpoint then -- 2234
+				action.execution = {status = "FAILED"} -- 2237
+				return ____awaiter_resolve(nil, {success = false, code = "MULTIPLE_HANDOFFS", message = "One checkpoint per batch; first checkpoint retained"}) -- 2237
+			end -- 2237
+			local boundary = #shared.messages -- 2240
+			do -- 2240
+				local i = #shared.messages - 1 -- 2241
+				while i >= 0 do -- 2241
+					local ____opt_95 = shared.messages[i + 1].tool_calls -- 2241
+					if ____opt_95 and __TS__ArraySome( -- 2241
+						shared.messages[i + 1].tool_calls, -- 2242
+						function(____, call) return call.id == action.toolCallId end -- 2242
+					) then -- 2242
+						boundary = i -- 2243
+						break -- 2244
+					end -- 2244
+					i = i - 1 -- 2241
+				end -- 2241
+			end -- 2241
+			shared.pendingPrefixCheckpoint = {summary = action.params.summary, boundary = boundary} -- 2247
+			action.execution = {status = "DONE"} -- 2248
+			return ____awaiter_resolve(nil, {success = true, message = "Checkpoint queued; batch tool results remain active and authoritative"}) -- 2248
+		end -- 2248
+		if action.preExecutionFailure ~= nil then -- 2248
+			action.execution = {status = "FAILED"} -- 2252
+			return ____awaiter_resolve(nil, {success = false, code = action.preExecutionFailure.code, message = action.preExecutionFailure.message}) -- 2252
+		end -- 2252
+		if shared.workflow.resumeRequiredTool ~= nil and action.tool == shared.workflow.resumeRequiredTool then -- 2252
+			shared.workflow.resumeRequiredTool = nil -- 2260
+			shared.resumeCheckpointPending = false -- 2261
+		end -- 2261
+		local execution = __TS__Await(executeRegisteredAgentTool({ -- 2263
+			tool = action.tool, -- 2264
+			input = action.params, -- 2265
+			context = createAgentToolExecutionContext(shared, action), -- 2266
+			schemaContext = {searchDoraDocLimitMax = AgentConfig.AGENT_LIMITS.searchDoraDocLimitMax} -- 2267
+		})) -- 2267
+		action.control = execution.control -- 2269
+		action.execution = execution.execution -- 2270
+		if action.tool == "analyze_image" then -- 2270
+			local total = getVisionTaskUsage(shared.taskId) -- 2272
+			if execution.output.requestIssued == true then -- 2272
+				total.requestCount = total.requestCount + 1 -- 2273
+			end -- 2273
+			local usage = execution.output.usage -- 2274
+			if usage and type(usage.prompt_tokens) == "number" and type(usage.completion_tokens) == "number" then -- 2274
+				total.reportedRequests = total.reportedRequests + 1 -- 2276
+				total.inputTokens = total.inputTokens + usage.prompt_tokens -- 2277
+				total.outputTokens = total.outputTokens + usage.completion_tokens -- 2278
+				total.totalTokens = total.totalTokens + (usage.total_tokens or usage.prompt_tokens + usage.completion_tokens) -- 2279
+			end -- 2279
+			emitAgentEvent(shared, { -- 2281
+				type = "metrics_updated", -- 2281
+				sessionId = shared.sessionId, -- 2281
+				taskId = shared.taskId, -- 2281
+				step = action.step, -- 2281
+				metrics = {visionUsage = total} -- 2281
+			}) -- 2281
+		elseif action.tool == "execute_command" then -- 2281
+			local capture = execution.output.visionCapture -- 2283
+			if capture and type(capture.batchCount) == "number" and type(capture.frameCount) == "number" then -- 2283
+				local total = getVisionTaskUsage(shared.taskId) -- 2285
+				total.captureBatchCount = total.captureBatchCount + capture.batchCount -- 2286
+				total.captureFrameCount = total.captureFrameCount + capture.frameCount -- 2287
+				emitAgentEvent(shared, { -- 2288
+					type = "metrics_updated", -- 2288
+					sessionId = shared.sessionId, -- 2288
+					taskId = shared.taskId, -- 2288
+					step = action.step, -- 2288
+					metrics = {visionUsage = total} -- 2288
+				}) -- 2288
+			end -- 2288
+		end -- 2288
+		return ____awaiter_resolve(nil, execution.output) -- 2288
+	end) -- 2288
+end -- 2288
+function runPrefixDevelopmentCalls(shared, message, chain) -- 2589
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2589
+		local decisions = __TS__ArrayMap( -- 2590
+			message.tool_calls or ({}), -- 2590
+			function(____, c) -- 2590
+				local ____parseAndValidateToolCallDecision_105 = parseAndValidateToolCallDecision -- 2590
+				local ____shared_103 = shared -- 2590
+				local ____opt_99 = c["function"] -- 2590
+				local ____temp_104 = ____opt_99 and ____opt_99.name or "" -- 2590
+				local ____opt_101 = c["function"] -- 2590
+				return ____parseAndValidateToolCallDecision_105( -- 2590
+					____shared_103, -- 2590
+					____temp_104, -- 2590
+					____opt_101 and ____opt_101.arguments or "", -- 2590
+					c.id, -- 2590
+					message.content -- 2590
+				) -- 2590
+			end -- 2590
+		) -- 2590
+		if #decisions == 0 then -- 2590
+			return ____awaiter_resolve(nil) -- 2590
+		end -- 2590
+		local node = __TS__New(MainDecisionAgent, 1, 0) -- 2592
+		__TS__Await(node:post(shared, nil, {success = true, kind = "batch", decisions = decisions, content = message.content})) -- 2593
+		local actions = shared.pendingToolActions or ({}) -- 2594
+		for ____, action in ipairs(actions) do -- 2595
+			action.prefixRecoveryChain = chain -- 2595
+		end -- 2595
+		local batch = __TS__New(BatchToolAction, 1, 0) -- 2596
+		__TS__Await(batch:exec({shared = shared, actions = actions})) -- 2597
+		shared.pendingToolActions = nil -- 2598
+		persistHistoryState(shared) -- 2599
+	end) -- 2599
+end -- 2599
+function emitAgentTaskFinishEvent(shared, success, message) -- 2625
+	local completion = shared.completion or AgentUtils.normalizeAgentCompletionReport({outcome = success and "completed" or "blocked", knownIssues = success and ({}) or ({message})}) -- 2626
+	local result = success and ({ -- 2630
+		success = true, -- 2632
+		taskId = shared.taskId, -- 2633
+		message = message, -- 2634
+		steps = shared.step, -- 2635
+		completion = completion -- 2636
+	}) or ({ -- 2636
+		success = false, -- 2639
+		taskId = shared.taskId, -- 2640
+		message = message, -- 2641
+		steps = shared.step, -- 2642
+		completion = completion -- 2643
+	}) -- 2643
+	emitAgentEvent(shared, { -- 2645
+		type = "task_finished", -- 2646
+		sessionId = shared.sessionId, -- 2647
+		taskId = shared.taskId, -- 2648
+		success = result.success, -- 2649
+		message = result.message, -- 2650
+		steps = result.steps, -- 2651
+		completion = result.completion, -- 2652
+		budgetExhausted = completion.budgetExhausted -- 2653
+	}) -- 2653
+	return result -- 2655
+end -- 2655
 local function isArray(value) -- 70
 	return __TS__ArrayIsArray(value) -- 71
 end -- 70
@@ -1643,1360 +1656,1360 @@ local function appendAssistantToolCallsMessage(shared, actions, content, reasoni
 		} -- 1444
 	) -- 1444
 end -- 1429
-local function wrapMemorySelection(selection) -- 1571
-	return AgentUtils.sanitizeUTF8((("<agent-memory-context>\n" .. "Automated memory selection for the current task. It replaces any earlier memory selection in this conversation.\n\n") .. selection .. "\n") .. "</agent-memory-context>") -- 1572
-end -- 1571
-local function refreshMemoryContextMessage(shared) -- 1580
-	local selection = shared.memory.compressor:getStorage():getRelevantMemoryContext( -- 1586
-		shared.userQuery, -- 1587
-		shared.memory.compressor:getMemoryContextBudget() -- 1588
-	) -- 1588
-	if selection == "" then -- 1588
-		local cleared = wrapMemorySelection("No relevant memory is available for the current task.") -- 1591
-		local changed = false -- 1592
-		for ____, message in ipairs(shared.messages) do -- 1594
-			if message.memoryContext == true and message.content ~= cleared then -- 1594
-				message.content = cleared -- 1596
-				changed = true -- 1597
-			end -- 1597
-		end -- 1597
-		if changed then -- 1597
-			persistHistoryState(shared) -- 1600
-		end -- 1600
-		return -- 1601
-	end -- 1601
-	local content = wrapMemorySelection(selection) -- 1603
-	do -- 1603
-		local i = #shared.messages - 1 -- 1604
-		while i >= shared.lastConsolidatedIndex do -- 1604
-			if shared.messages[i + 1].memoryContext == true then -- 1604
-				if shared.messages[i + 1].content == content then -- 1604
-					return -- 1606
-				end -- 1606
-				break -- 1607
-			end -- 1607
-			i = i - 1 -- 1604
-		end -- 1604
-	end -- 1604
-	appendConversationMessage(shared, {role = "user", content = content, memoryContext = true}) -- 1610
-	persistHistoryState(shared) -- 1611
-end -- 1580
-local function consumePendingSteering(shared) -- 1712
-	if shared.stopToken.stopped or not shared.inputSource or shared.agentStepCount >= shared.maxSteps - 1 then -- 1712
-		return 0 -- 1713
-	end -- 1713
-	local inputs = shared.inputSource.pending() -- 1714
-	for ____, input in ipairs(inputs) do -- 1715
-		if not __TS__ArraySome( -- 1715
-			shared.messages, -- 1716
-			function(____, message) return message.inputId == input.id end -- 1716
-		) then -- 1716
-			appendConversationMessage(shared, { -- 1717
-				role = "user", -- 1717
-				content = input.content, -- 1717
-				inputKind = "steer", -- 1717
-				inputId = input.id, -- 1717
-				taskId = shared.taskId, -- 1717
-				afterStep = shared.step -- 1717
-			}) -- 1717
-		end -- 1717
-		persistHistoryState(shared) -- 1720
-		shared.inputSource.delivered(input.id, shared.step) -- 1721
-	end -- 1721
-	return #inputs -- 1723
-end -- 1712
-local function consumePendingHandoffs(shared) -- 1726
-	if shared.stopToken.stopped or shared.handoffSource == nil then -- 1726
-		return -- 1727
-	end -- 1727
-	local pending = shared.handoffSource:pending() -- 1728
-	if #pending == 0 then -- 1728
+local function wrapMemorySelection(selection) -- 1573
+	return AgentUtils.sanitizeUTF8((("<agent-memory-context>\n" .. "Automated memory selection for the current task. It replaces any earlier memory selection in this conversation.\n\n") .. selection .. "\n") .. "</agent-memory-context>") -- 1574
+end -- 1573
+local function refreshMemoryContextMessage(shared) -- 1582
+	local selection = shared.memory.compressor:getStorage():getRelevantMemoryContext( -- 1588
+		shared.userQuery, -- 1589
+		shared.memory.compressor:getMemoryContextBudget() -- 1590
+	) -- 1590
+	if selection == "" then -- 1590
+		local cleared = wrapMemorySelection("No relevant memory is available for the current task.") -- 1593
+		local changed = false -- 1594
+		for ____, message in ipairs(shared.messages) do -- 1596
+			if message.memoryContext == true and message.content ~= cleared then -- 1596
+				message.content = cleared -- 1598
+				changed = true -- 1599
+			end -- 1599
+		end -- 1599
+		if changed then -- 1599
+			persistHistoryState(shared) -- 1602
+		end -- 1602
+		return -- 1603
+	end -- 1603
+	local content = wrapMemorySelection(selection) -- 1605
+	do -- 1605
+		local i = #shared.messages - 1 -- 1606
+		while i >= shared.lastConsolidatedIndex do -- 1606
+			if shared.messages[i + 1].memoryContext == true then -- 1606
+				if shared.messages[i + 1].content == content then -- 1606
+					return -- 1608
+				end -- 1608
+				break -- 1609
+			end -- 1609
+			i = i - 1 -- 1606
+		end -- 1606
+	end -- 1606
+	appendConversationMessage(shared, {role = "user", content = content, memoryContext = true}) -- 1612
+	persistHistoryState(shared) -- 1613
+end -- 1582
+local function consumePendingSteering(shared) -- 1714
+	if shared.stopToken.stopped or not shared.inputSource or shared.agentStepCount >= shared.maxSteps - 1 then -- 1714
+		return 0 -- 1715
+	end -- 1715
+	local inputs = shared.inputSource.pending() -- 1716
+	for ____, input in ipairs(inputs) do -- 1717
+		if not __TS__ArraySome( -- 1717
+			shared.messages, -- 1718
+			function(____, message) return message.inputId == input.id end -- 1718
+		) then -- 1718
+			appendConversationMessage(shared, { -- 1719
+				role = "user", -- 1719
+				content = input.content, -- 1719
+				inputKind = "steer", -- 1719
+				inputId = input.id, -- 1719
+				taskId = shared.taskId, -- 1719
+				afterStep = shared.step -- 1719
+			}) -- 1719
+		end -- 1719
+		persistHistoryState(shared) -- 1722
+		shared.inputSource.delivered(input.id, shared.step) -- 1723
+	end -- 1723
+	return #inputs -- 1725
+end -- 1714
+local function consumePendingHandoffs(shared) -- 1728
+	if shared.stopToken.stopped or shared.handoffSource == nil then -- 1728
 		return -- 1729
 	end -- 1729
-	local seen = __TS__New(Set) -- 1730
-	for ____, message in ipairs(shared.messages) do -- 1731
-		if message.handoffId ~= nil then -- 1731
-			seen:add(message.handoffId) -- 1732
-		end -- 1732
-	end -- 1732
-	for ____, item in ipairs(pending) do -- 1734
-		if not seen:has(item.id) then -- 1734
-			appendConversationMessage(shared, {role = "user", content = item.content, handoffId = item.id}) -- 1736
-			seen:add(item.id) -- 1737
-		end -- 1737
-	end -- 1737
-	persistHistoryState(shared) -- 1742
-	for ____, item in ipairs(pending) do -- 1743
-		shared.handoffSource:delivered(item.queueId) -- 1743
-	end -- 1743
-end -- 1726
-MainDecisionAgent = __TS__Class() -- 1746
-MainDecisionAgent.name = "MainDecisionAgent" -- 1746
-__TS__ClassExtends(MainDecisionAgent, Node) -- 1746
-function MainDecisionAgent.prototype.prep(self, shared) -- 1747
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1747
-		if shared.stopToken.stopped or shared.agentStepCount >= shared.maxSteps then -- 1747
-			return ____awaiter_resolve(nil, {shared = shared}) -- 1747
-		end -- 1747
-		consumePendingHandoffs(shared) -- 1752
-		consumePendingSteering(shared) -- 1753
-		refreshMemoryContextMessage(shared) -- 1754
-		__TS__Await(maybeCompressHistory(shared)) -- 1755
-		consumePendingSteering(shared) -- 1756
-		refreshMemoryContextMessage(shared) -- 1759
-		return ____awaiter_resolve(nil, {shared = shared}) -- 1759
-	end) -- 1759
-end -- 1747
-function MainDecisionAgent.prototype.callDecisionByToolCalling(self, shared, lastError, attempt, lastRaw) -- 1764
-	if attempt == nil then -- 1764
-		attempt = 1 -- 1767
-	end -- 1767
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1767
-		if shared.stopToken.stopped then -- 1767
-			return ____awaiter_resolve( -- 1767
-				nil, -- 1767
-				{ -- 1771
-					success = false, -- 1771
-					message = getCancelledReason(shared) -- 1771
-				} -- 1771
-			) -- 1771
-		end -- 1771
-		AgentUtils.Log( -- 1773
-			"Info", -- 1773
-			("[CodingAgent] tool-calling decision start step=" .. tostring(shared.step + 1)) .. (lastError and " retry_error=" .. lastError or "") -- 1773
-		) -- 1773
-		local messages = buildDecisionMessages(shared, lastError, attempt, lastRaw) -- 1774
-		local stepId = shared.step + 1 -- 1775
-		local request = planDecisionRequest(shared, messages) -- 1776
-		local llmOptions = request.options -- 1777
-		if request.outputLimit < 1 or request.messagesTokens > request.inputBudget then -- 1777
-			return ____awaiter_resolve(nil, {success = false, message = "The next model request has insufficient context space for output. History was preserved.", requestFailed = true}) -- 1777
-		end -- 1777
-		emitLLMContextMetrics(shared, stepId, "decision_tool_calling", request) -- 1781
-		saveStepLLMDebugInput( -- 1782
-			shared, -- 1782
-			stepId, -- 1782
-			"decision_tool_calling", -- 1782
-			messages, -- 1782
-			llmOptions -- 1782
-		) -- 1782
-		local lastStreamContent = "" -- 1783
-		local lastStreamReasoning = "" -- 1784
-		local remainingWorkSteps = getRemainingAgentWorkSteps(shared.agentStepCount, shared.maxSteps) -- 1785
-		local res = __TS__Await(AgentUtils.callLLMStreamAggregated( -- 1787
-			messages, -- 1788
-			llmOptions, -- 1789
-			shared.stopToken, -- 1790
-			shared.llmConfig, -- 1791
-			function(response) -- 1792
-				local ____opt_77 = response.choices -- 1792
-				local ____opt_75 = ____opt_77 and ____opt_77[1] -- 1792
-				local streamMessage = ____opt_75 and ____opt_75.message -- 1793
-				local nextContent = type(streamMessage and streamMessage.content) == "string" and AgentUtils.sanitizeUTF8(streamMessage.content) or "" -- 1794
-				local nextReasoning = type(streamMessage and streamMessage.reasoning_content) == "string" and AgentUtils.sanitizeUTF8(streamMessage.reasoning_content) or "" -- 1797
-				if nextContent == lastStreamContent and nextReasoning == lastStreamReasoning then -- 1797
-					return -- 1801
-				end -- 1801
-				lastStreamContent = nextContent -- 1803
-				lastStreamReasoning = nextReasoning -- 1804
-				emitAssistantMessageUpdated(shared, nextContent, nextReasoning ~= "" and nextReasoning or nil) -- 1805
-			end, -- 1792
-			nil, -- 1807
-			"resolved" -- 1808
-		)) -- 1808
-		if shared.stopToken.stopped then -- 1808
-			return ____awaiter_resolve( -- 1808
-				nil, -- 1808
-				{ -- 1811
-					success = false, -- 1811
-					message = getCancelledReason(shared) -- 1811
-				} -- 1811
-			) -- 1811
-		end -- 1811
-		if not res.success then -- 1811
-			local usage = res.tokenUsage -- 1814
-			recordLLMTokenUsage(shared, stepId, "decision_tool_calling", usage) -- 1815
-			saveStepLLMDebugOutput( -- 1816
-				shared, -- 1816
-				stepId, -- 1816
-				"decision_tool_calling", -- 1816
-				res.raw or res.message, -- 1816
-				{success = false, usage = usage} -- 1816
-			) -- 1816
-			AgentUtils.Log("Error", "[CodingAgent] tool-calling request failed: " .. res.message) -- 1817
-			return ____awaiter_resolve(nil, {success = false, message = res.message, raw = res.raw, requestFailed = true}) -- 1817
-		end -- 1817
-		local usage = res.tokenUsage -- 1820
-		recordLLMTokenUsage(shared, stepId, "decision_tool_calling", usage) -- 1821
-		saveStepLLMDebugOutput( -- 1822
-			shared, -- 1822
-			stepId, -- 1822
-			"decision_tool_calling", -- 1822
-			encodeDebugJSON(res.response), -- 1822
-			{success = true, usage = usage} -- 1822
-		) -- 1822
-		local choice = res.response.choices and res.response.choices[1] -- 1823
-		local message = choice and choice.message -- 1824
-		if message then -- 1824
-			local intercepted = __TS__Await(interceptRepeatedOutput(shared, message)) -- 1826
-			if intercepted then -- 1826
-				return ____awaiter_resolve(nil, intercepted) -- 1826
-			end -- 1826
-		end -- 1826
-		local toolCalls = message and message.tool_calls -- 1829
-		local finishReason = choice and type(choice.finish_reason) == "string" and choice.finish_reason or "" -- 1830
-		local reasoningContent = message and type(message.reasoning_content) == "string" and message.reasoning_content or nil -- 1833
-		local messageContent = message and type(message.content) == "string" and __TS__StringTrim(message.content) or nil -- 1836
-		AgentUtils.Log( -- 1839
-			"Info", -- 1839
-			(((((("[CodingAgent] tool-calling response finish_reason=" .. (finishReason ~= "" and finishReason or "unknown")) .. " tool_calls=") .. tostring(toolCalls and #toolCalls or 0)) .. " content_len=") .. tostring(messageContent and #messageContent or 0)) .. " reasoning_len=") .. tostring(reasoningContent and #reasoningContent or 0) -- 1839
-		) -- 1839
-		if not toolCalls or #toolCalls == 0 then -- 1839
-			local terminalDecision = classifyToolCallingTurnWithoutCalls(shared.role, finishReason, messageContent, reasoningContent) -- 1841
-			if terminalDecision then -- 1841
-				if not terminalDecision.success then -- 1841
-					return ____awaiter_resolve(nil, terminalDecision) -- 1841
-				end -- 1841
-				if isDecisionPlainTextCompletion(terminalDecision) then -- 1841
-					local ____temp_83 -- 1847
-					if shared.workMode == "code" then -- 1847
-						____temp_83 = getAuthoredCompletionBlocker(shared.workflow) -- 1847
-					else -- 1847
-						____temp_83 = nil -- 1847
-					end -- 1847
-					local blocker = ____temp_83 -- 1847
-					if blocker ~= nil then -- 1847
-						return ____awaiter_resolve(nil, {success = false, message = blocker, raw = terminalDecision.content}) -- 1847
-					end -- 1847
-					AgentUtils.Log("Info", ("[CodingAgent] " .. shared.role) .. " agent completed with plain text") -- 1851
-				end -- 1851
-				return ____awaiter_resolve(nil, terminalDecision) -- 1851
-			end -- 1851
-			AgentUtils.Log("Error", "[CodingAgent] missing tool call and plain-text fallback") -- 1855
-			return ____awaiter_resolve(nil, {success = false, message = "missing tool call", raw = reasoningContent or messageContent or ""}) -- 1855
-		end -- 1855
-		local decisions = {} -- 1862
-		do -- 1862
-			local i = 0 -- 1863
-			while i < #toolCalls do -- 1863
-				do -- 1863
-					local toolCall = toolCalls[i + 1] -- 1864
-					local fn = toolCall ~= nil and toolCall["function"] -- 1865
-					if not fn or type(fn.name) ~= "string" or fn.name == "" then -- 1865
-						AgentUtils.Log( -- 1867
-							"Error", -- 1867
-							"[CodingAgent] missing function name for tool call index=" .. tostring(i + 1) -- 1867
-						) -- 1867
-						decisions[#decisions + 1] = parseAndValidateToolCallDecision( -- 1868
-							shared, -- 1869
-							"invalid_tool_call", -- 1870
-							"", -- 1871
-							toolCall ~= nil and type(toolCall.id) == "string" and toolCall.id or nil, -- 1872
-							messageContent, -- 1873
-							reasoningContent -- 1874
-						) -- 1874
-						decisions[#decisions].preExecutionFailure = { -- 1876
-							code = "INVALID_TOOL_CALL", -- 1877
-							message = "missing function name for tool call " .. tostring(i + 1) -- 1878
-						} -- 1878
-						goto __continue247 -- 1880
-					end -- 1880
-					local functionName = fn.name -- 1882
-					local argsText = type(fn.arguments) == "string" and fn.arguments or "" -- 1883
-					local toolCallId = toolCall ~= nil and type(toolCall.id) == "string" and toolCall.id or nil -- 1884
-					AgentUtils.Log( -- 1887
-						"Info", -- 1887
-						(((((("[CodingAgent] tool-calling function=" .. functionName) .. " index=") .. tostring(i + 1)) .. "/") .. tostring(#toolCalls)) .. " args_len=") .. tostring(#argsText) -- 1887
-					) -- 1887
-					local decision = parseAndValidateToolCallDecision( -- 1888
-						shared, -- 1889
-						functionName, -- 1890
-						argsText, -- 1891
-						toolCallId, -- 1892
-						messageContent, -- 1893
-						reasoningContent -- 1894
-					) -- 1894
-					if decision.preExecutionFailure ~= nil then -- 1894
-						local ____temp_84 -- 1897
-						if finishReason == "length" and functionName == "edit_file" then -- 1897
-							____temp_84 = Tools.planTruncatedEditRecovery({toolCall}) -- 1898
-						else -- 1898
-							____temp_84 = nil -- 1899
-						end -- 1899
-						local recovery = ____temp_84 -- 1897
-						if recovery ~= nil then -- 1897
-							local recoveredArgs = AgentUtils.safeJsonEncode(recovery.params) -- 1901
-							local recoveredDecision = recoveredArgs ~= nil and parseAndValidateToolCallDecision( -- 1902
-								shared, -- 1903
-								functionName, -- 1904
-								recoveredArgs, -- 1905
-								toolCallId, -- 1906
-								messageContent, -- 1907
-								reasoningContent -- 1908
-							) or nil -- 1908
-							if recoveredDecision ~= nil and recoveredDecision.preExecutionFailure == nil then -- 1908
-								recoveredDecision.truncatedEditRecovery = {targets = recovery.targets, operationCount = recovery.operationCount, recoveredNewStrCharacters = recovery.recoveredNewStrCharacters, incompleteStringCount = recovery.incompleteStringCount} -- 1911
-								AgentUtils.Log( -- 1917
-									"Warn", -- 1917
-									(((("[CodingAgent] recovered truncated edit_file operations=" .. tostring(recovery.operationCount)) .. " targets=") .. tostring(#recovery.targets)) .. " characters=") .. tostring(recovery.recoveredNewStrCharacters) -- 1917
-								) -- 1917
-								decisions[#decisions + 1] = recoveredDecision -- 1918
-								goto __continue247 -- 1919
-							end -- 1919
-						end -- 1919
-						AgentUtils.Log( -- 1922
-							"Error", -- 1922
-							(("[CodingAgent] rejected tool call index=" .. tostring(i + 1)) .. ": ") .. decision.preExecutionFailure.message -- 1922
-						) -- 1922
-					end -- 1922
-					decisions[#decisions + 1] = decision -- 1924
-				end -- 1924
-				::__continue247:: -- 1924
-				i = i + 1 -- 1863
-			end -- 1863
-		end -- 1863
-		if #decisions > remainingWorkSteps then -- 1863
-			AgentUtils.Log( -- 1927
-				"Warn", -- 1927
-				(("[CodingAgent] executing complete tool batch beyond remaining step budget calls=" .. tostring(#decisions)) .. " remaining=") .. tostring(remainingWorkSteps) -- 1927
-			) -- 1927
-		end -- 1927
-		if #decisions == 1 and decisions[1].preExecutionFailure == nil then -- 1927
-			AgentUtils.Log("Info", "[CodingAgent] tool-calling selected tool=" .. decisions[1].tool) -- 1930
-			return ____awaiter_resolve(nil, decisions[1]) -- 1930
-		end -- 1930
-		local ____array_85 = __TS__SparseArrayNew(table.unpack(__TS__ArrayFilter( -- 1930
-			decisions, -- 1936
-			function(____, decision) return decision.tool ~= "ask_user" end -- 1936
-		))) -- 1936
-		__TS__SparseArrayPush( -- 1936
-			____array_85, -- 1936
-			table.unpack(__TS__ArrayFilter( -- 1937
-				decisions, -- 1937
-				function(____, decision) return decision.tool == "ask_user" end -- 1937
-			)) -- 1937
-		) -- 1937
-		decisions = {__TS__SparseArraySpread(____array_85)} -- 1935
-		AgentUtils.Log( -- 1939
-			"Info", -- 1939
-			"[CodingAgent] tool-calling selected batch tools=" .. table.concat( -- 1939
-				__TS__ArrayMap( -- 1939
-					decisions, -- 1939
-					function(____, decision) return decision.tool end -- 1939
-				), -- 1939
-				"," -- 1939
-			) -- 1939
+	local pending = shared.handoffSource:pending() -- 1730
+	if #pending == 0 then -- 1730
+		return -- 1731
+	end -- 1731
+	local seen = __TS__New(Set) -- 1732
+	for ____, message in ipairs(shared.messages) do -- 1733
+		if message.handoffId ~= nil then -- 1733
+			seen:add(message.handoffId) -- 1734
+		end -- 1734
+	end -- 1734
+	for ____, item in ipairs(pending) do -- 1736
+		if not seen:has(item.id) then -- 1736
+			appendConversationMessage(shared, {role = "user", content = item.content, handoffId = item.id}) -- 1738
+			seen:add(item.id) -- 1739
+		end -- 1739
+	end -- 1739
+	persistHistoryState(shared) -- 1744
+	for ____, item in ipairs(pending) do -- 1745
+		shared.handoffSource:delivered(item.queueId) -- 1745
+	end -- 1745
+end -- 1728
+MainDecisionAgent = __TS__Class() -- 1748
+MainDecisionAgent.name = "MainDecisionAgent" -- 1748
+__TS__ClassExtends(MainDecisionAgent, Node) -- 1748
+function MainDecisionAgent.prototype.prep(self, shared) -- 1749
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1749
+		if shared.stopToken.stopped or shared.agentStepCount >= shared.maxSteps then -- 1749
+			return ____awaiter_resolve(nil, {shared = shared}) -- 1749
+		end -- 1749
+		consumePendingHandoffs(shared) -- 1754
+		consumePendingSteering(shared) -- 1755
+		refreshMemoryContextMessage(shared) -- 1756
+		__TS__Await(maybeCompressHistory(shared)) -- 1757
+		consumePendingSteering(shared) -- 1758
+		refreshMemoryContextMessage(shared) -- 1761
+		return ____awaiter_resolve(nil, {shared = shared}) -- 1761
+	end) -- 1761
+end -- 1749
+function MainDecisionAgent.prototype.callDecisionByToolCalling(self, shared, lastError, attempt, lastRaw) -- 1766
+	if attempt == nil then -- 1766
+		attempt = 1 -- 1769
+	end -- 1769
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1769
+		if shared.stopToken.stopped then -- 1769
+			return ____awaiter_resolve( -- 1769
+				nil, -- 1769
+				{ -- 1773
+					success = false, -- 1773
+					message = getCancelledReason(shared) -- 1773
+				} -- 1773
+			) -- 1773
+		end -- 1773
+		AgentUtils.Log( -- 1775
+			"Info", -- 1775
+			("[CodingAgent] tool-calling decision start step=" .. tostring(shared.step + 1)) .. (lastError and " retry_error=" .. lastError or "") -- 1775
+		) -- 1775
+		local messages = buildDecisionMessages(shared, lastError, attempt, lastRaw) -- 1776
+		local stepId = shared.step + 1 -- 1777
+		local request = planDecisionRequest(shared, messages) -- 1778
+		local llmOptions = request.options -- 1779
+		if request.outputLimit < 1 or request.messagesTokens > request.inputBudget then -- 1779
+			return ____awaiter_resolve(nil, {success = false, message = "The next model request has insufficient context space for output. History was preserved.", requestFailed = true}) -- 1779
+		end -- 1779
+		emitLLMContextMetrics(shared, stepId, "decision_tool_calling", request) -- 1783
+		saveStepLLMDebugInput( -- 1784
+			shared, -- 1784
+			stepId, -- 1784
+			"decision_tool_calling", -- 1784
+			messages, -- 1784
+			llmOptions -- 1784
+		) -- 1784
+		local lastStreamContent = "" -- 1785
+		local lastStreamReasoning = "" -- 1786
+		local remainingWorkSteps = getRemainingAgentWorkSteps(shared.agentStepCount, shared.maxSteps) -- 1787
+		local res = __TS__Await(AgentUtils.callLLMStreamAggregated( -- 1789
+			messages, -- 1790
+			llmOptions, -- 1791
+			shared.stopToken, -- 1792
+			shared.llmConfig, -- 1793
+			function(response) -- 1794
+				local ____opt_77 = response.choices -- 1794
+				local ____opt_75 = ____opt_77 and ____opt_77[1] -- 1794
+				local streamMessage = ____opt_75 and ____opt_75.message -- 1795
+				local nextContent = type(streamMessage and streamMessage.content) == "string" and AgentUtils.sanitizeUTF8(streamMessage.content) or "" -- 1796
+				local nextReasoning = type(streamMessage and streamMessage.reasoning_content) == "string" and AgentUtils.sanitizeUTF8(streamMessage.reasoning_content) or "" -- 1799
+				if nextContent == lastStreamContent and nextReasoning == lastStreamReasoning then -- 1799
+					return -- 1803
+				end -- 1803
+				lastStreamContent = nextContent -- 1805
+				lastStreamReasoning = nextReasoning -- 1806
+				emitAssistantMessageUpdated(shared, nextContent, nextReasoning ~= "" and nextReasoning or nil) -- 1807
+			end, -- 1794
+			nil, -- 1809
+			"resolved" -- 1810
+		)) -- 1810
+		if shared.stopToken.stopped then -- 1810
+			return ____awaiter_resolve( -- 1810
+				nil, -- 1810
+				{ -- 1813
+					success = false, -- 1813
+					message = getCancelledReason(shared) -- 1813
+				} -- 1813
+			) -- 1813
+		end -- 1813
+		if not res.success then -- 1813
+			local usage = res.tokenUsage -- 1816
+			recordLLMTokenUsage(shared, stepId, "decision_tool_calling", usage) -- 1817
+			saveStepLLMDebugOutput( -- 1818
+				shared, -- 1818
+				stepId, -- 1818
+				"decision_tool_calling", -- 1818
+				res.raw or res.message, -- 1818
+				{success = false, usage = usage} -- 1818
+			) -- 1818
+			AgentUtils.Log("Error", "[CodingAgent] tool-calling request failed: " .. res.message) -- 1819
+			return ____awaiter_resolve(nil, {success = false, message = res.message, raw = res.raw, requestFailed = true}) -- 1819
+		end -- 1819
+		local usage = res.tokenUsage -- 1822
+		recordLLMTokenUsage(shared, stepId, "decision_tool_calling", usage) -- 1823
+		saveStepLLMDebugOutput( -- 1824
+			shared, -- 1824
+			stepId, -- 1824
+			"decision_tool_calling", -- 1824
+			encodeDebugJSON(res.response), -- 1824
+			{success = true, usage = usage} -- 1824
+		) -- 1824
+		local choice = res.response.choices and res.response.choices[1] -- 1825
+		local message = choice and choice.message -- 1826
+		if message then -- 1826
+			local intercepted = __TS__Await(interceptRepeatedOutput(shared, message)) -- 1828
+			if intercepted then -- 1828
+				return ____awaiter_resolve(nil, intercepted) -- 1828
+			end -- 1828
+		end -- 1828
+		local toolCalls = message and message.tool_calls -- 1831
+		local finishReason = choice and type(choice.finish_reason) == "string" and choice.finish_reason or "" -- 1832
+		local reasoningContent = message and type(message.reasoning_content) == "string" and message.reasoning_content or nil -- 1835
+		local messageContent = message and type(message.content) == "string" and __TS__StringTrim(message.content) or nil -- 1838
+		AgentUtils.Log( -- 1841
+			"Info", -- 1841
+			(((((("[CodingAgent] tool-calling response finish_reason=" .. (finishReason ~= "" and finishReason or "unknown")) .. " tool_calls=") .. tostring(toolCalls and #toolCalls or 0)) .. " content_len=") .. tostring(messageContent and #messageContent or 0)) .. " reasoning_len=") .. tostring(reasoningContent and #reasoningContent or 0) -- 1841
+		) -- 1841
+		if not toolCalls or #toolCalls == 0 then -- 1841
+			local terminalDecision = classifyToolCallingTurnWithoutCalls(shared.role, finishReason, messageContent, reasoningContent) -- 1843
+			if terminalDecision then -- 1843
+				if not terminalDecision.success then -- 1843
+					return ____awaiter_resolve(nil, terminalDecision) -- 1843
+				end -- 1843
+				if isDecisionPlainTextCompletion(terminalDecision) then -- 1843
+					local ____temp_83 -- 1849
+					if shared.workMode == "code" then -- 1849
+						____temp_83 = getAuthoredCompletionBlocker(shared.workflow) -- 1849
+					else -- 1849
+						____temp_83 = nil -- 1849
+					end -- 1849
+					local blocker = ____temp_83 -- 1849
+					if blocker ~= nil then -- 1849
+						return ____awaiter_resolve(nil, {success = false, message = blocker, raw = terminalDecision.content}) -- 1849
+					end -- 1849
+					AgentUtils.Log("Info", ("[CodingAgent] " .. shared.role) .. " agent completed with plain text") -- 1853
+				end -- 1853
+				return ____awaiter_resolve(nil, terminalDecision) -- 1853
+			end -- 1853
+			AgentUtils.Log("Error", "[CodingAgent] missing tool call and plain-text fallback") -- 1857
+			return ____awaiter_resolve(nil, {success = false, message = "missing tool call", raw = reasoningContent or messageContent or ""}) -- 1857
+		end -- 1857
+		local decisions = {} -- 1864
+		do -- 1864
+			local i = 0 -- 1865
+			while i < #toolCalls do -- 1865
+				do -- 1865
+					local toolCall = toolCalls[i + 1] -- 1866
+					local fn = toolCall ~= nil and toolCall["function"] -- 1867
+					if not fn or type(fn.name) ~= "string" or fn.name == "" then -- 1867
+						AgentUtils.Log( -- 1869
+							"Error", -- 1869
+							"[CodingAgent] missing function name for tool call index=" .. tostring(i + 1) -- 1869
+						) -- 1869
+						decisions[#decisions + 1] = parseAndValidateToolCallDecision( -- 1870
+							shared, -- 1871
+							"invalid_tool_call", -- 1872
+							"", -- 1873
+							toolCall ~= nil and type(toolCall.id) == "string" and toolCall.id or nil, -- 1874
+							messageContent, -- 1875
+							reasoningContent -- 1876
+						) -- 1876
+						decisions[#decisions].preExecutionFailure = { -- 1878
+							code = "INVALID_TOOL_CALL", -- 1879
+							message = "missing function name for tool call " .. tostring(i + 1) -- 1880
+						} -- 1880
+						goto __continue247 -- 1882
+					end -- 1882
+					local functionName = fn.name -- 1884
+					local argsText = type(fn.arguments) == "string" and fn.arguments or "" -- 1885
+					local toolCallId = toolCall ~= nil and type(toolCall.id) == "string" and toolCall.id or nil -- 1886
+					AgentUtils.Log( -- 1889
+						"Info", -- 1889
+						(((((("[CodingAgent] tool-calling function=" .. functionName) .. " index=") .. tostring(i + 1)) .. "/") .. tostring(#toolCalls)) .. " args_len=") .. tostring(#argsText) -- 1889
+					) -- 1889
+					local decision = parseAndValidateToolCallDecision( -- 1890
+						shared, -- 1891
+						functionName, -- 1892
+						argsText, -- 1893
+						toolCallId, -- 1894
+						messageContent, -- 1895
+						reasoningContent -- 1896
+					) -- 1896
+					if decision.preExecutionFailure ~= nil then -- 1896
+						local ____temp_84 -- 1899
+						if finishReason == "length" and functionName == "edit_file" then -- 1899
+							____temp_84 = Tools.planTruncatedEditRecovery({toolCall}) -- 1900
+						else -- 1900
+							____temp_84 = nil -- 1901
+						end -- 1901
+						local recovery = ____temp_84 -- 1899
+						if recovery ~= nil then -- 1899
+							local recoveredArgs = AgentUtils.safeJsonEncode(recovery.params) -- 1903
+							local recoveredDecision = recoveredArgs ~= nil and parseAndValidateToolCallDecision( -- 1904
+								shared, -- 1905
+								functionName, -- 1906
+								recoveredArgs, -- 1907
+								toolCallId, -- 1908
+								messageContent, -- 1909
+								reasoningContent -- 1910
+							) or nil -- 1910
+							if recoveredDecision ~= nil and recoveredDecision.preExecutionFailure == nil then -- 1910
+								recoveredDecision.truncatedEditRecovery = {targets = recovery.targets, operationCount = recovery.operationCount, recoveredNewStrCharacters = recovery.recoveredNewStrCharacters, incompleteStringCount = recovery.incompleteStringCount} -- 1913
+								AgentUtils.Log( -- 1919
+									"Warn", -- 1919
+									(((("[CodingAgent] recovered truncated edit_file operations=" .. tostring(recovery.operationCount)) .. " targets=") .. tostring(#recovery.targets)) .. " characters=") .. tostring(recovery.recoveredNewStrCharacters) -- 1919
+								) -- 1919
+								decisions[#decisions + 1] = recoveredDecision -- 1920
+								goto __continue247 -- 1921
+							end -- 1921
+						end -- 1921
+						AgentUtils.Log( -- 1924
+							"Error", -- 1924
+							(("[CodingAgent] rejected tool call index=" .. tostring(i + 1)) .. ": ") .. decision.preExecutionFailure.message -- 1924
+						) -- 1924
+					end -- 1924
+					decisions[#decisions + 1] = decision -- 1926
+				end -- 1926
+				::__continue247:: -- 1926
+				i = i + 1 -- 1865
+			end -- 1865
+		end -- 1865
+		if #decisions > remainingWorkSteps then -- 1865
+			AgentUtils.Log( -- 1929
+				"Warn", -- 1929
+				(("[CodingAgent] executing complete tool batch beyond remaining step budget calls=" .. tostring(#decisions)) .. " remaining=") .. tostring(remainingWorkSteps) -- 1929
+			) -- 1929
+		end -- 1929
+		if #decisions == 1 and decisions[1].preExecutionFailure == nil then -- 1929
+			AgentUtils.Log("Info", "[CodingAgent] tool-calling selected tool=" .. decisions[1].tool) -- 1932
+			return ____awaiter_resolve(nil, decisions[1]) -- 1932
+		end -- 1932
+		local ____array_85 = __TS__SparseArrayNew(table.unpack(__TS__ArrayFilter( -- 1932
+			decisions, -- 1938
+			function(____, decision) return decision.tool ~= "ask_user" end -- 1938
+		))) -- 1938
+		__TS__SparseArrayPush( -- 1938
+			____array_85, -- 1938
+			table.unpack(__TS__ArrayFilter( -- 1939
+				decisions, -- 1939
+				function(____, decision) return decision.tool == "ask_user" end -- 1939
+			)) -- 1939
 		) -- 1939
-		return ____awaiter_resolve(nil, { -- 1939
-			success = true, -- 1941
-			kind = "batch", -- 1942
-			decisions = decisions, -- 1943
-			content = messageContent, -- 1944
-			reasoningContent = reasoningContent -- 1945
-		}) -- 1945
-	end) -- 1945
-end -- 1764
-function MainDecisionAgent.prototype.exec(self, input) -- 1949
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1949
-		local shared = input.shared -- 1950
-		if shared.stopToken.stopped then -- 1950
-			return ____awaiter_resolve( -- 1950
-				nil, -- 1950
-				{ -- 1952
-					success = false, -- 1952
-					message = getCancelledReason(shared) -- 1952
-				} -- 1952
-			) -- 1952
-		end -- 1952
-		if shared.agentStepCount >= shared.maxSteps then -- 1952
-			AgentUtils.Log( -- 1955
-				"Warn", -- 1955
-				(((("[CodingAgent] maximum step limit reached agent_steps=" .. tostring(shared.agentStepCount)) .. " timeline_step=") .. tostring(shared.step)) .. " max=") .. tostring(shared.maxSteps) -- 1955
-			) -- 1955
-			return ____awaiter_resolve( -- 1955
-				nil, -- 1955
-				{ -- 1956
-					success = false, -- 1956
-					message = getMaxStepsReachedReason(shared) -- 1956
-				} -- 1956
-			) -- 1956
-		end -- 1956
-		AgentUtils.Log( -- 1959
-			"Info", -- 1959
-			(("[CodingAgent] decision mode=tool_calling step=" .. tostring(shared.step + 1)) .. " messages=") .. tostring(#getUnconsolidatedMessages(shared)) -- 1959
-		) -- 1959
-		local lastError = "" -- 1960
-		local lastRaw = "" -- 1961
-		do -- 1961
-			local attempt = 0 -- 1962
-			while attempt < shared.llmMaxTry do -- 1962
-				do -- 1962
-					AgentUtils.Log( -- 1963
-						"Info", -- 1963
-						"[CodingAgent] tool-calling attempt=" .. tostring(attempt + 1) -- 1963
-					) -- 1963
-					local resumeCheckpointPending = shared.resumeCheckpointPending -- 1964
-					local pendingTruncationRecovery = shared.pendingTruncationRecovery -- 1965
-					local decision = __TS__Await(self:callDecisionByToolCalling(shared, attempt > 0 and lastError or nil, attempt + 1, lastRaw)) -- 1966
-					if shared.stopToken.stopped then -- 1966
-						return ____awaiter_resolve( -- 1966
-							nil, -- 1966
-							{ -- 1973
-								success = false, -- 1973
-								message = getCancelledReason(shared) -- 1973
-							} -- 1973
-						) -- 1973
-					end -- 1973
-					if decision.success then -- 1973
-						return ____awaiter_resolve(nil, decision) -- 1973
-					end -- 1973
-					if decision.requestFailed then -- 1973
-						if AgentUtils.getLLMFailureKind(decision.message, decision.raw) ~= "transport" or attempt + 1 >= shared.llmMaxTry then -- 1973
-							return ____awaiter_resolve(nil, decision) -- 1973
-						end -- 1973
-						shared.resumeCheckpointPending = resumeCheckpointPending -- 1981
-						shared.pendingTruncationRecovery = pendingTruncationRecovery -- 1982
-						AgentUtils.Log( -- 1983
-							"Warn", -- 1983
-							(("[CodingAgent] transient request failure; retry " .. tostring(attempt + 1)) .. "/") .. tostring(shared.llmMaxTry) -- 1983
-						) -- 1983
-						__TS__Await(AgentUtils.waitForLLMRetry(attempt + 1, shared.stopToken)) -- 1984
-						goto __continue261 -- 1987
-					end -- 1987
-					lastError = decision.message -- 1989
-					lastRaw = decision.raw or "" -- 1990
-					AgentUtils.Log("Error", "[CodingAgent] tool-calling attempt failed: " .. lastError) -- 1991
-				end -- 1991
-				::__continue261:: -- 1991
-				attempt = attempt + 1 -- 1962
-			end -- 1962
-		end -- 1962
-		AgentUtils.Log("Error", "[CodingAgent] tool-calling exhausted retries: " .. lastError) -- 1993
-		return ____awaiter_resolve( -- 1993
-			nil, -- 1993
-			{ -- 1994
-				success = false, -- 1994
-				message = (("cannot produce valid tool call: " .. lastError) .. "; last_output=") .. truncateText(lastRaw, 400) -- 1994
-			} -- 1994
-		) -- 1994
-	end) -- 1994
-end -- 1949
-function MainDecisionAgent.prototype.post(self, shared, _prepRes, execRes) -- 1997
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1997
-		if shared.repeatRecoveryRetry then -- 1997
-			shared.repeatRecoveryRetry = false -- 1999
-			return ____awaiter_resolve(nil, "main") -- 1999
-		end -- 1999
-		local result = execRes -- 2002
-		if not result.success then -- 2002
-			if shared.stopToken.stopped then -- 2002
-				shared.error = getCancelledReason(shared) -- 2005
-				shared.done = true -- 2006
-				return ____awaiter_resolve(nil, "done") -- 2006
-			end -- 2006
-			shared.error = result.message -- 2009
-			shared.response = getFailureSummaryFallback(shared, result.message) -- 2010
-			shared.done = true -- 2011
-			appendConversationMessage(shared, {role = "assistant", content = shared.response}) -- 2012
-			persistHistoryState(shared) -- 2016
-			return ____awaiter_resolve(nil, "done") -- 2016
-		end -- 2016
-		if isDecisionLoopContinue(result) then -- 2016
-			shared.step = shared.step + 1 -- 2020
-			shared.agentStepCount = shared.agentStepCount + 1 -- 2021
-			local content = result.content or "" -- 2022
-			appendConversationMessage(shared, {role = "assistant", content = content, reasoning_content = result.reasoningContent}) -- 2023
-			shared.pendingTruncationRecovery = true -- 2028
-			AgentUtils.Log( -- 2029
-				"Info", -- 2029
-				("[CodingAgent] finish_reason=length completed loop step=" .. tostring(shared.step)) .. "; continuing" -- 2029
-			) -- 2029
-			emitAssistantMessageFinished(shared, shared.step, content, result.reasoningContent) -- 2030
-			persistHistoryState(shared) -- 2031
-			return ____awaiter_resolve(nil, "main") -- 2031
-		end -- 2031
-		if isDecisionPlainTextCompletion(result) and shared.agentStepCount < shared.maxSteps - 1 then -- 2031
-			local ____opt_86 = shared.inputSource -- 2031
-			local ____temp_90 = (____opt_86 and #____opt_86.pending() or 0) > 0 -- 2035
-			if not ____temp_90 then -- 2035
-				local ____opt_88 = shared.handoffSource -- 2035
-				____temp_90 = (____opt_88 and #____opt_88:pending() or 0) > 0 -- 2035
-			end -- 2035
-			if ____temp_90 then -- 2035
-				appendConversationMessage(shared, {role = "assistant", content = result.content, reasoning_content = result.reasoningContent}) -- 2036
-				shared.agentStepCount = shared.agentStepCount + 1 -- 2037
-				shared.step = shared.step + 1 -- 2038
-				emitAssistantMessageFinished(shared, shared.step, result.content, result.reasoningContent) -- 2039
-				consumePendingSteering(shared) -- 2040
-				persistHistoryState(shared) -- 2041
-				return ____awaiter_resolve(nil, "main") -- 2041
-			end -- 2041
-		end -- 2041
-		if isDecisionPlainTextCompletion(result) then -- 2041
-			shared.response = result.content -- 2046
-			local budgetState = getPlainTextCompletionBudgetState(shared.agentStepCount, shared.maxSteps) -- 2047
-			shared.completion = AgentUtils.normalizeAgentCompletionReport(__TS__ObjectAssign( -- 2048
-				{}, -- 2048
-				budgetState, -- 2049
-				{knownIssues = budgetState.budgetExhausted and ({getMaxStepsReachedReason(shared)}) or ({})} -- 2048
-			)) -- 2048
-			shared.done = true -- 2052
-			appendConversationMessage(shared, {role = "assistant", content = result.content, reasoning_content = result.reasoningContent}) -- 2053
-			persistHistoryState(shared) -- 2058
-			return ____awaiter_resolve(nil, "done") -- 2058
-		end -- 2058
-		if isDecisionBatchSuccess(result) then -- 2058
-			local startStep = shared.step -- 2062
-			local actions = {} -- 2063
-			do -- 2063
-				local i = 0 -- 2064
-				while i < #result.decisions do -- 2064
-					local decision = result.decisions[i + 1] -- 2065
-					local toolCallId = ensureToolCallId(decision.toolCallId) -- 2066
-					local step = startStep + i + 1 -- 2067
-					local ____temp_91 -- 2068
-					if i == 0 then -- 2068
-						____temp_91 = decision.reason -- 2068
-					else -- 2068
-						____temp_91 = "" -- 2068
-					end -- 2068
-					local actionReason = ____temp_91 -- 2068
-					local ____temp_92 -- 2069
-					if i == 0 then -- 2069
-						____temp_92 = decision.reasoningContent -- 2069
-					else -- 2069
-						____temp_92 = nil -- 2069
-					end -- 2069
-					local actionReasoningContent = ____temp_92 -- 2069
-					emitAgentEvent(shared, { -- 2070
-						type = "decision_made", -- 2071
-						sessionId = shared.sessionId, -- 2072
-						taskId = shared.taskId, -- 2073
-						step = step, -- 2074
-						tool = decision.tool, -- 2075
-						reason = actionReason, -- 2076
-						reasoningContent = actionReasoningContent, -- 2077
-						params = decision.params -- 2078
-					}) -- 2078
-					local action = { -- 2080
-						step = step, -- 2081
-						toolCallId = toolCallId, -- 2082
-						tool = decision.tool, -- 2083
-						providerToolName = decision.providerToolName, -- 2084
-						providerArguments = decision.providerArguments, -- 2085
-						preExecutionFailure = decision.preExecutionFailure, -- 2086
-						reason = actionReason or "", -- 2087
-						reasoningContent = actionReasoningContent, -- 2088
-						params = decision.params, -- 2089
-						truncatedEditRecovery = decision.truncatedEditRecovery, -- 2090
-						timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2091
-					} -- 2091
-					local ____shared_history_93 = shared.history -- 2091
-					____shared_history_93[#____shared_history_93 + 1] = action -- 2093
-					actions[#actions + 1] = action -- 2094
-					i = i + 1 -- 2064
-				end -- 2064
-			end -- 2064
-			shared.step = startStep + #actions -- 2096
-			shared.agentStepCount = shared.agentStepCount + #actions -- 2097
-			shared.pendingToolActions = actions -- 2098
-			appendAssistantToolCallsMessage(shared, actions, result.content or "", result.reasoningContent) -- 2099
-			persistHistoryState(shared) -- 2105
-			return ____awaiter_resolve(nil, "batch_tools") -- 2105
-		end -- 2105
-		local toolCallId = ensureToolCallId(result.toolCallId) -- 2108
-		shared.step = shared.step + 1 -- 2109
-		shared.agentStepCount = shared.agentStepCount + 1 -- 2110
-		local step = shared.step -- 2111
-		emitAgentEvent(shared, { -- 2112
-			type = "decision_made", -- 2113
-			sessionId = shared.sessionId, -- 2114
-			taskId = shared.taskId, -- 2115
-			step = step, -- 2116
-			tool = result.tool, -- 2117
-			reason = result.reason, -- 2118
-			reasoningContent = result.reasoningContent, -- 2119
-			params = result.params -- 2120
-		}) -- 2120
-		local ____shared_history_94 = shared.history -- 2120
-		____shared_history_94[#____shared_history_94 + 1] = { -- 2122
-			step = step, -- 2123
-			toolCallId = toolCallId, -- 2124
-			tool = result.tool, -- 2125
-			providerToolName = result.providerToolName, -- 2126
-			providerArguments = result.providerArguments, -- 2127
-			preExecutionFailure = result.preExecutionFailure, -- 2128
-			reason = result.reason or "", -- 2129
-			reasoningContent = result.reasoningContent, -- 2130
-			params = result.params, -- 2131
-			truncatedEditRecovery = result.truncatedEditRecovery, -- 2132
-			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2133
-		} -- 2133
-		local action = shared.history[#shared.history] -- 2135
-		appendAssistantToolCallsMessage(shared, {action}, result.reason or "", result.reasoningContent) -- 2136
-		shared.pendingToolActions = {action} -- 2139
-		persistHistoryState(shared) -- 2140
-		return ____awaiter_resolve(nil, "batch_tools") -- 2140
-	end) -- 2140
-end -- 1997
-local function emitCheckpointEventForAction(shared, action) -- 2145
-	local result = action.result -- 2146
-	if not result then -- 2146
-		return -- 2147
-	end -- 2147
-	if (action.tool == "edit_file" or action.tool == "write_file") and type(result.checkpointId) == "number" and type(result.checkpointSeq) == "number" and isArray(result.files) then -- 2147
-		emitAgentEvent(shared, { -- 2152
-			type = "checkpoint_created", -- 2153
-			sessionId = shared.sessionId, -- 2154
-			taskId = shared.taskId, -- 2155
-			step = action.step, -- 2156
-			tool = action.tool, -- 2157
-			checkpointId = result.checkpointId, -- 2158
-			checkpointSeq = result.checkpointSeq, -- 2159
-			files = result.files -- 2160
-		}) -- 2160
-	end -- 2160
-end -- 2145
-local function executeToolActionSafely(shared, action) -- 2291
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2291
-		local ____hasReturned, ____returnValue -- 2291
-		local ____try = __TS__AsyncAwaiter(function() -- 2291
-			if action.prefixRecoveryChain then -- 2291
-				local ledger = __TS__New( -- 2294
-					HandoffRecoveryLedger, -- 2294
-					runtimePath(shared, "prefix-tools/" .. action.prefixRecoveryChain) -- 2294
-				) -- 2294
-				local result = __TS__Await(ledger:execute( -- 2295
-					{ -- 2295
-						id = action.toolCallId, -- 2295
-						type = "function", -- 2295
-						["function"] = { -- 2295
-							name = action.providerToolName or action.tool, -- 2295
-							arguments = action.providerArguments or toJson(action.params, false) -- 2295
-						} -- 2295
-					}, -- 2295
-					function() return executeToolActionWithGuidance(shared, action) end -- 2295
-				)) -- 2295
-				if result.recoveryReplay == true then -- 2295
-					action.execution = {status = result.success == false and "FAILED" or "DONE"} -- 2296
-				end -- 2296
-				if result.code == "RECOVERY_RECONCILIATION_REQUIRED" then -- 2296
-					shared.stopToken.stopped = true -- 2298
-					shared.stopToken.reason = "Uncertain completed tool requires reconciliation" -- 2299
+		decisions = {__TS__SparseArraySpread(____array_85)} -- 1937
+		AgentUtils.Log( -- 1941
+			"Info", -- 1941
+			"[CodingAgent] tool-calling selected batch tools=" .. table.concat( -- 1941
+				__TS__ArrayMap( -- 1941
+					decisions, -- 1941
+					function(____, decision) return decision.tool end -- 1941
+				), -- 1941
+				"," -- 1941
+			) -- 1941
+		) -- 1941
+		return ____awaiter_resolve(nil, { -- 1941
+			success = true, -- 1943
+			kind = "batch", -- 1944
+			decisions = decisions, -- 1945
+			content = messageContent, -- 1946
+			reasoningContent = reasoningContent -- 1947
+		}) -- 1947
+	end) -- 1947
+end -- 1766
+function MainDecisionAgent.prototype.exec(self, input) -- 1951
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1951
+		local shared = input.shared -- 1952
+		if shared.stopToken.stopped then -- 1952
+			return ____awaiter_resolve( -- 1952
+				nil, -- 1952
+				{ -- 1954
+					success = false, -- 1954
+					message = getCancelledReason(shared) -- 1954
+				} -- 1954
+			) -- 1954
+		end -- 1954
+		if shared.agentStepCount >= shared.maxSteps then -- 1954
+			AgentUtils.Log( -- 1957
+				"Warn", -- 1957
+				(((("[CodingAgent] maximum step limit reached agent_steps=" .. tostring(shared.agentStepCount)) .. " timeline_step=") .. tostring(shared.step)) .. " max=") .. tostring(shared.maxSteps) -- 1957
+			) -- 1957
+			return ____awaiter_resolve( -- 1957
+				nil, -- 1957
+				{ -- 1958
+					success = false, -- 1958
+					message = getMaxStepsReachedReason(shared) -- 1958
+				} -- 1958
+			) -- 1958
+		end -- 1958
+		AgentUtils.Log( -- 1961
+			"Info", -- 1961
+			(("[CodingAgent] decision mode=tool_calling step=" .. tostring(shared.step + 1)) .. " messages=") .. tostring(#getUnconsolidatedMessages(shared)) -- 1961
+		) -- 1961
+		local lastError = "" -- 1962
+		local lastRaw = "" -- 1963
+		do -- 1963
+			local attempt = 0 -- 1964
+			while attempt < shared.llmMaxTry do -- 1964
+				do -- 1964
+					AgentUtils.Log( -- 1965
+						"Info", -- 1965
+						"[CodingAgent] tool-calling attempt=" .. tostring(attempt + 1) -- 1965
+					) -- 1965
+					local resumeCheckpointPending = shared.resumeCheckpointPending -- 1966
+					local pendingTruncationRecovery = shared.pendingTruncationRecovery -- 1967
+					local decision = __TS__Await(self:callDecisionByToolCalling(shared, attempt > 0 and lastError or nil, attempt + 1, lastRaw)) -- 1968
+					if shared.stopToken.stopped then -- 1968
+						return ____awaiter_resolve( -- 1968
+							nil, -- 1968
+							{ -- 1975
+								success = false, -- 1975
+								message = getCancelledReason(shared) -- 1975
+							} -- 1975
+						) -- 1975
+					end -- 1975
+					if decision.success then -- 1975
+						return ____awaiter_resolve(nil, decision) -- 1975
+					end -- 1975
+					if decision.requestFailed then -- 1975
+						if AgentUtils.getLLMFailureKind(decision.message, decision.raw) ~= "transport" or attempt + 1 >= shared.llmMaxTry then -- 1975
+							return ____awaiter_resolve(nil, decision) -- 1975
+						end -- 1975
+						shared.resumeCheckpointPending = resumeCheckpointPending -- 1983
+						shared.pendingTruncationRecovery = pendingTruncationRecovery -- 1984
+						AgentUtils.Log( -- 1985
+							"Warn", -- 1985
+							(("[CodingAgent] transient request failure; retry " .. tostring(attempt + 1)) .. "/") .. tostring(shared.llmMaxTry) -- 1985
+						) -- 1985
+						__TS__Await(AgentUtils.waitForLLMRetry(attempt + 1, shared.stopToken)) -- 1986
+						goto __continue261 -- 1989
+					end -- 1989
+					lastError = decision.message -- 1991
+					lastRaw = decision.raw or "" -- 1992
+					AgentUtils.Log("Error", "[CodingAgent] tool-calling attempt failed: " .. lastError) -- 1993
+				end -- 1993
+				::__continue261:: -- 1993
+				attempt = attempt + 1 -- 1964
+			end -- 1964
+		end -- 1964
+		AgentUtils.Log("Error", "[CodingAgent] tool-calling exhausted retries: " .. lastError) -- 1995
+		return ____awaiter_resolve( -- 1995
+			nil, -- 1995
+			{ -- 1996
+				success = false, -- 1996
+				message = (("cannot produce valid tool call: " .. lastError) .. "; last_output=") .. truncateText(lastRaw, 400) -- 1996
+			} -- 1996
+		) -- 1996
+	end) -- 1996
+end -- 1951
+function MainDecisionAgent.prototype.post(self, shared, _prepRes, execRes) -- 1999
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 1999
+		if shared.repeatRecoveryRetry then -- 1999
+			shared.repeatRecoveryRetry = false -- 2001
+			return ____awaiter_resolve(nil, "main") -- 2001
+		end -- 2001
+		local result = execRes -- 2004
+		if not result.success then -- 2004
+			if shared.stopToken.stopped then -- 2004
+				shared.error = getCancelledReason(shared) -- 2007
+				shared.done = true -- 2008
+				return ____awaiter_resolve(nil, "done") -- 2008
+			end -- 2008
+			shared.error = result.message -- 2011
+			shared.response = getFailureSummaryFallback(shared, result.message) -- 2012
+			shared.done = true -- 2013
+			appendConversationMessage(shared, {role = "assistant", content = shared.response}) -- 2014
+			persistHistoryState(shared) -- 2018
+			return ____awaiter_resolve(nil, "done") -- 2018
+		end -- 2018
+		if isDecisionLoopContinue(result) then -- 2018
+			shared.step = shared.step + 1 -- 2022
+			shared.agentStepCount = shared.agentStepCount + 1 -- 2023
+			local content = result.content or "" -- 2024
+			appendConversationMessage(shared, {role = "assistant", content = content, reasoning_content = result.reasoningContent}) -- 2025
+			shared.pendingTruncationRecovery = true -- 2030
+			AgentUtils.Log( -- 2031
+				"Info", -- 2031
+				("[CodingAgent] finish_reason=length completed loop step=" .. tostring(shared.step)) .. "; continuing" -- 2031
+			) -- 2031
+			emitAssistantMessageFinished(shared, shared.step, content, result.reasoningContent) -- 2032
+			persistHistoryState(shared) -- 2033
+			return ____awaiter_resolve(nil, "main") -- 2033
+		end -- 2033
+		if isDecisionPlainTextCompletion(result) and shared.agentStepCount < shared.maxSteps - 1 then -- 2033
+			local ____opt_86 = shared.inputSource -- 2033
+			local ____temp_90 = (____opt_86 and #____opt_86.pending() or 0) > 0 -- 2037
+			if not ____temp_90 then -- 2037
+				local ____opt_88 = shared.handoffSource -- 2037
+				____temp_90 = (____opt_88 and #____opt_88:pending() or 0) > 0 -- 2037
+			end -- 2037
+			if ____temp_90 then -- 2037
+				appendConversationMessage(shared, {role = "assistant", content = result.content, reasoning_content = result.reasoningContent}) -- 2038
+				shared.agentStepCount = shared.agentStepCount + 1 -- 2039
+				shared.step = shared.step + 1 -- 2040
+				emitAssistantMessageFinished(shared, shared.step, result.content, result.reasoningContent) -- 2041
+				consumePendingSteering(shared) -- 2042
+				persistHistoryState(shared) -- 2043
+				return ____awaiter_resolve(nil, "main") -- 2043
+			end -- 2043
+		end -- 2043
+		if isDecisionPlainTextCompletion(result) then -- 2043
+			shared.response = result.content -- 2048
+			local budgetState = getPlainTextCompletionBudgetState(shared.agentStepCount, shared.maxSteps) -- 2049
+			shared.completion = AgentUtils.normalizeAgentCompletionReport(__TS__ObjectAssign( -- 2050
+				{}, -- 2050
+				budgetState, -- 2051
+				{knownIssues = budgetState.budgetExhausted and ({getMaxStepsReachedReason(shared)}) or ({})} -- 2050
+			)) -- 2050
+			shared.done = true -- 2054
+			appendConversationMessage(shared, {role = "assistant", content = result.content, reasoning_content = result.reasoningContent}) -- 2055
+			persistHistoryState(shared) -- 2060
+			return ____awaiter_resolve(nil, "done") -- 2060
+		end -- 2060
+		if isDecisionBatchSuccess(result) then -- 2060
+			local startStep = shared.step -- 2064
+			local actions = {} -- 2065
+			do -- 2065
+				local i = 0 -- 2066
+				while i < #result.decisions do -- 2066
+					local decision = result.decisions[i + 1] -- 2067
+					local toolCallId = ensureToolCallId(decision.toolCallId) -- 2068
+					local step = startStep + i + 1 -- 2069
+					local ____temp_91 -- 2070
+					if i == 0 then -- 2070
+						____temp_91 = decision.reason -- 2070
+					else -- 2070
+						____temp_91 = "" -- 2070
+					end -- 2070
+					local actionReason = ____temp_91 -- 2070
+					local ____temp_92 -- 2071
+					if i == 0 then -- 2071
+						____temp_92 = decision.reasoningContent -- 2071
+					else -- 2071
+						____temp_92 = nil -- 2071
+					end -- 2071
+					local actionReasoningContent = ____temp_92 -- 2071
+					emitAgentEvent(shared, { -- 2072
+						type = "decision_made", -- 2073
+						sessionId = shared.sessionId, -- 2074
+						taskId = shared.taskId, -- 2075
+						step = step, -- 2076
+						tool = decision.tool, -- 2077
+						reason = actionReason, -- 2078
+						reasoningContent = actionReasoningContent, -- 2079
+						params = decision.params -- 2080
+					}) -- 2080
+					local action = { -- 2082
+						step = step, -- 2083
+						toolCallId = toolCallId, -- 2084
+						tool = decision.tool, -- 2085
+						providerToolName = decision.providerToolName, -- 2086
+						providerArguments = decision.providerArguments, -- 2087
+						preExecutionFailure = decision.preExecutionFailure, -- 2088
+						reason = actionReason or "", -- 2089
+						reasoningContent = actionReasoningContent, -- 2090
+						params = decision.params, -- 2091
+						truncatedEditRecovery = decision.truncatedEditRecovery, -- 2092
+						timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2093
+					} -- 2093
+					local ____shared_history_93 = shared.history -- 2093
+					____shared_history_93[#____shared_history_93 + 1] = action -- 2095
+					actions[#actions + 1] = action -- 2096
+					i = i + 1 -- 2066
+				end -- 2066
+			end -- 2066
+			shared.step = startStep + #actions -- 2098
+			shared.agentStepCount = shared.agentStepCount + #actions -- 2099
+			shared.pendingToolActions = actions -- 2100
+			appendAssistantToolCallsMessage(shared, actions, result.content or "", result.reasoningContent) -- 2101
+			persistHistoryState(shared) -- 2107
+			return ____awaiter_resolve(nil, "batch_tools") -- 2107
+		end -- 2107
+		local toolCallId = ensureToolCallId(result.toolCallId) -- 2110
+		shared.step = shared.step + 1 -- 2111
+		shared.agentStepCount = shared.agentStepCount + 1 -- 2112
+		local step = shared.step -- 2113
+		emitAgentEvent(shared, { -- 2114
+			type = "decision_made", -- 2115
+			sessionId = shared.sessionId, -- 2116
+			taskId = shared.taskId, -- 2117
+			step = step, -- 2118
+			tool = result.tool, -- 2119
+			reason = result.reason, -- 2120
+			reasoningContent = result.reasoningContent, -- 2121
+			params = result.params -- 2122
+		}) -- 2122
+		local ____shared_history_94 = shared.history -- 2122
+		____shared_history_94[#____shared_history_94 + 1] = { -- 2124
+			step = step, -- 2125
+			toolCallId = toolCallId, -- 2126
+			tool = result.tool, -- 2127
+			providerToolName = result.providerToolName, -- 2128
+			providerArguments = result.providerArguments, -- 2129
+			preExecutionFailure = result.preExecutionFailure, -- 2130
+			reason = result.reason or "", -- 2131
+			reasoningContent = result.reasoningContent, -- 2132
+			params = result.params, -- 2133
+			truncatedEditRecovery = result.truncatedEditRecovery, -- 2134
+			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ") -- 2135
+		} -- 2135
+		local action = shared.history[#shared.history] -- 2137
+		appendAssistantToolCallsMessage(shared, {action}, result.reason or "", result.reasoningContent) -- 2138
+		shared.pendingToolActions = {action} -- 2141
+		persistHistoryState(shared) -- 2142
+		return ____awaiter_resolve(nil, "batch_tools") -- 2142
+	end) -- 2142
+end -- 1999
+local function emitCheckpointEventForAction(shared, action) -- 2147
+	local result = action.result -- 2148
+	if not result then -- 2148
+		return -- 2149
+	end -- 2149
+	if (action.tool == "edit_file" or action.tool == "write_file") and type(result.checkpointId) == "number" and type(result.checkpointSeq) == "number" and isArray(result.files) then -- 2149
+		emitAgentEvent(shared, { -- 2154
+			type = "checkpoint_created", -- 2155
+			sessionId = shared.sessionId, -- 2156
+			taskId = shared.taskId, -- 2157
+			step = action.step, -- 2158
+			tool = action.tool, -- 2159
+			checkpointId = result.checkpointId, -- 2160
+			checkpointSeq = result.checkpointSeq, -- 2161
+			files = result.files -- 2162
+		}) -- 2162
+	end -- 2162
+end -- 2147
+local function executeToolActionSafely(shared, action) -- 2294
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2294
+		local ____hasReturned, ____returnValue -- 2294
+		local ____try = __TS__AsyncAwaiter(function() -- 2294
+			if action.prefixRecoveryChain then -- 2294
+				local ledger = __TS__New( -- 2297
+					HandoffRecoveryLedger, -- 2297
+					runtimePath(shared, "prefix-tools/" .. action.prefixRecoveryChain) -- 2297
+				) -- 2297
+				local result = __TS__Await(ledger:execute( -- 2298
+					{ -- 2298
+						id = action.toolCallId, -- 2298
+						type = "function", -- 2298
+						["function"] = { -- 2298
+							name = action.providerToolName or action.tool, -- 2298
+							arguments = action.providerArguments or toJson(action.params, false) -- 2298
+						} -- 2298
+					}, -- 2298
+					function() return executeToolActionWithGuidance(shared, action) end -- 2298
+				)) -- 2298
+				if result.recoveryReplay == true then -- 2298
+					action.execution = {status = result.success == false and "FAILED" or "DONE"} -- 2299
 				end -- 2299
-				____hasReturned = true -- 2301
-				____returnValue = result -- 2301
-				return -- 2301
-			end -- 2301
-			____hasReturned = true -- 2303
-			____returnValue = __TS__Await(executeToolActionWithGuidance(shared, action)) -- 2303
-			return -- 2303
-		end) -- 2303
-		____try = ____try.catch( -- 2303
-			____try, -- 2303
-			function(____, err) -- 2303
-				return __TS__AsyncAwaiter(function() -- 2303
-					local message = tostring(err) -- 2305
-					AgentUtils.Log("Error", (((("[CodingAgent] tool action failed unexpectedly tool=" .. (action.providerToolName or action.tool)) .. " id=") .. action.toolCallId) .. ": ") .. message) -- 2306
-					action.execution = {status = "FAILED"} -- 2307
-					____hasReturned = true -- 2308
-					____returnValue = {success = false, code = "TOOL_EXECUTION_FAILED", message = message} -- 2308
-					return -- 2308
-				end) -- 2308
-			end -- 2308
-		) -- 2308
-		__TS__Await(____try) -- 2292
-		if ____hasReturned then -- 2292
-			return ____awaiter_resolve(nil, ____returnValue) -- 2292
-		end -- 2292
-	end) -- 2292
-end -- 2291
-local function sanitizeToolActionResultForHistory(action, result) -- 2312
-	if action.tool == "read_file" then -- 2312
-		if result.kind == "image" then -- 2312
-			return result -- 2314
-		end -- 2314
-		return sanitizeReadResultForHistory(action.tool, result) -- 2315
-	end -- 2315
-	if action.tool == "grep_files" or action.tool == "search_dora_doc" then -- 2315
-		return sanitizeListFilesResultForHistory(sanitizeSearchResultForHistory(action.tool, result)) -- 2320
-	end -- 2320
-	if action.tool == "build" then -- 2320
-		return sanitizeBuildResultForHistory(result) -- 2325
-	end -- 2325
-	if action.tool == "edit_file" or action.tool == "write_file" then -- 2325
-		if result.success ~= true then -- 2325
-			return result -- 2328
-		end -- 2328
-		if type(result.checkpointId) ~= "number" or type(result.checkpointSeq) ~= "number" then -- 2328
-			return result -- 2329
-		end -- 2329
-		if isArray(result.fileContext) then -- 2329
-			return result -- 2330
-		end -- 2330
-		local contextLimits = { -- 2332
-			fullContentChars = 12000, -- 2333
-			previewChars = 4000, -- 2334
-			diffChars = 8000, -- 2335
-			totalChars = 24000, -- 2336
-			maxFiles = 8 -- 2337
-		} -- 2337
-		local function truncateContextSnippet(sourceText, maxChars, label) -- 2339
-			if maxChars <= 0 then -- 2339
-				return ((("..." .. label) .. " omitted (") .. tostring(#sourceText)) .. " chars total)..." -- 2340
-			end -- 2340
-			if #sourceText <= maxChars then -- 2340
-				return sourceText -- 2341
-			end -- 2341
-			local nextUtf8Offset = utf8.offset(sourceText, maxChars + 1) -- 2342
-			local visiblePrefix = nextUtf8Offset == nil and sourceText or string.sub(sourceText, 1, nextUtf8Offset - 1) -- 2343
-			return ((((visiblePrefix .. "\n...") .. label) .. " truncated (") .. tostring(#sourceText)) .. " chars total)..." -- 2344
-		end -- 2339
-		local function countLines(sourceText) -- 2346
-			if sourceText == "" then -- 2346
-				return 0 -- 2347
-			end -- 2347
-			return #__TS__StringSplit(sourceText, "\n") -- 2348
-		end -- 2346
-		local function buildUnifiedDiffPreview(filePath, beforeContent, afterContent, maxChars) -- 2350
-			if beforeContent == afterContent then -- 2350
-				return "" -- 2351
-			end -- 2351
-			local beforeLines = __TS__StringSplit(beforeContent, "\n") -- 2352
-			local afterLines = __TS__StringSplit(afterContent, "\n") -- 2353
+				if result.code == "RECOVERY_RECONCILIATION_REQUIRED" then -- 2299
+					shared.stopToken.stopped = true -- 2301
+					shared.stopToken.reason = "Uncertain completed tool requires reconciliation" -- 2302
+				end -- 2302
+				____hasReturned = true -- 2304
+				____returnValue = result -- 2304
+				return -- 2304
+			end -- 2304
+			____hasReturned = true -- 2306
+			____returnValue = __TS__Await(executeToolActionWithGuidance(shared, action)) -- 2306
+			return -- 2306
+		end) -- 2306
+		____try = ____try.catch( -- 2306
+			____try, -- 2306
+			function(____, err) -- 2306
+				return __TS__AsyncAwaiter(function() -- 2306
+					local message = tostring(err) -- 2308
+					AgentUtils.Log("Error", (((("[CodingAgent] tool action failed unexpectedly tool=" .. (action.providerToolName or action.tool)) .. " id=") .. action.toolCallId) .. ": ") .. message) -- 2309
+					action.execution = {status = "FAILED"} -- 2310
+					____hasReturned = true -- 2311
+					____returnValue = {success = false, code = "TOOL_EXECUTION_FAILED", message = message} -- 2311
+					return -- 2311
+				end) -- 2311
+			end -- 2311
+		) -- 2311
+		__TS__Await(____try) -- 2295
+		if ____hasReturned then -- 2295
+			return ____awaiter_resolve(nil, ____returnValue) -- 2295
+		end -- 2295
+	end) -- 2295
+end -- 2294
+local function sanitizeToolActionResultForHistory(action, result) -- 2315
+	if action.tool == "read_file" then -- 2315
+		if result.kind == "image" then -- 2315
+			return result -- 2317
+		end -- 2317
+		return sanitizeReadResultForHistory(action.tool, result) -- 2318
+	end -- 2318
+	if action.tool == "grep_files" or action.tool == "search_dora_doc" then -- 2318
+		return sanitizeListFilesResultForHistory(sanitizeSearchResultForHistory(action.tool, result)) -- 2323
+	end -- 2323
+	if action.tool == "build" then -- 2323
+		return sanitizeBuildResultForHistory(result) -- 2328
+	end -- 2328
+	if action.tool == "edit_file" or action.tool == "write_file" then -- 2328
+		if result.success ~= true then -- 2328
+			return result -- 2331
+		end -- 2331
+		if type(result.checkpointId) ~= "number" or type(result.checkpointSeq) ~= "number" then -- 2331
+			return result -- 2332
+		end -- 2332
+		if isArray(result.fileContext) then -- 2332
+			return result -- 2333
+		end -- 2333
+		local contextLimits = { -- 2335
+			fullContentChars = 12000, -- 2336
+			previewChars = 4000, -- 2337
+			diffChars = 8000, -- 2338
+			totalChars = 24000, -- 2339
+			maxFiles = 8 -- 2340
+		} -- 2340
+		local function truncateContextSnippet(sourceText, maxChars, label) -- 2342
+			if maxChars <= 0 then -- 2342
+				return ((("..." .. label) .. " omitted (") .. tostring(#sourceText)) .. " chars total)..." -- 2343
+			end -- 2343
+			if #sourceText <= maxChars then -- 2343
+				return sourceText -- 2344
+			end -- 2344
+			local nextUtf8Offset = utf8.offset(sourceText, maxChars + 1) -- 2345
+			local visiblePrefix = nextUtf8Offset == nil and sourceText or string.sub(sourceText, 1, nextUtf8Offset - 1) -- 2346
+			return ((((visiblePrefix .. "\n...") .. label) .. " truncated (") .. tostring(#sourceText)) .. " chars total)..." -- 2347
+		end -- 2342
+		local function countLines(sourceText) -- 2349
+			if sourceText == "" then -- 2349
+				return 0 -- 2350
+			end -- 2350
+			return #__TS__StringSplit(sourceText, "\n") -- 2351
+		end -- 2349
+		local function buildUnifiedDiffPreview(filePath, beforeContent, afterContent, maxChars) -- 2353
+			if beforeContent == afterContent then -- 2353
+				return "" -- 2354
+			end -- 2354
+			local beforeLines = __TS__StringSplit(beforeContent, "\n") -- 2355
+			local afterLines = __TS__StringSplit(afterContent, "\n") -- 2356
 			local unifiedDiffLines = {"--- " .. filePath, "+++ " .. filePath}
-			local firstChangedLine = 0 -- 2355
-			while firstChangedLine < #beforeLines and firstChangedLine < #afterLines and beforeLines[firstChangedLine + 1] == afterLines[firstChangedLine + 1] do -- 2355
-				firstChangedLine = firstChangedLine + 1 -- 2361
-			end -- 2361
-			local lastChangedBeforeLine = #beforeLines - 1 -- 2363
-			local lastChangedAfterLine = #afterLines - 1 -- 2364
-			while lastChangedBeforeLine >= firstChangedLine and lastChangedAfterLine >= firstChangedLine and beforeLines[lastChangedBeforeLine + 1] == afterLines[lastChangedAfterLine + 1] do -- 2364
-				lastChangedBeforeLine = lastChangedBeforeLine - 1 -- 2370
-				lastChangedAfterLine = lastChangedAfterLine - 1 -- 2371
-			end -- 2371
-			local previewStartLine = math.max(0, firstChangedLine - 3) -- 2373
-			local previewEndLine = math.max( -- 2374
-				math.min(#beforeLines - 1, lastChangedBeforeLine + 3), -- 2375
-				math.min(#afterLines - 1, lastChangedAfterLine + 3) -- 2376
-			) -- 2376
-			unifiedDiffLines[#unifiedDiffLines + 1] = ("@@ " .. tostring(previewStartLine + 1)) .. " @@" -- 2378
-			do -- 2378
-				local lineIndex = previewStartLine -- 2379
-				while lineIndex <= previewEndLine do -- 2379
-					do -- 2379
-						local beforeLine = lineIndex < #beforeLines and beforeLines[lineIndex + 1] or nil -- 2380
-						local afterLine = lineIndex < #afterLines and afterLines[lineIndex + 1] or nil -- 2381
-						local beforeChanged = lineIndex >= firstChangedLine and lineIndex <= lastChangedBeforeLine -- 2382
-						local afterChanged = lineIndex >= firstChangedLine and lineIndex <= lastChangedAfterLine -- 2383
-						if not beforeChanged and not afterChanged then -- 2383
-							local contextLine = afterLine ~= nil and afterLine or beforeLine -- 2385
-							if contextLine ~= nil then -- 2385
-								unifiedDiffLines[#unifiedDiffLines + 1] = " " .. contextLine -- 2386
-							end -- 2386
-							goto __continue332 -- 2387
-						end -- 2387
-						if beforeChanged and beforeLine ~= nil then -- 2387
-							unifiedDiffLines[#unifiedDiffLines + 1] = "-" .. beforeLine -- 2389
-						end -- 2389
-						if afterChanged and afterLine ~= nil then -- 2389
-							unifiedDiffLines[#unifiedDiffLines + 1] = "+" .. afterLine -- 2390
+			local firstChangedLine = 0 -- 2358
+			while firstChangedLine < #beforeLines and firstChangedLine < #afterLines and beforeLines[firstChangedLine + 1] == afterLines[firstChangedLine + 1] do -- 2358
+				firstChangedLine = firstChangedLine + 1 -- 2364
+			end -- 2364
+			local lastChangedBeforeLine = #beforeLines - 1 -- 2366
+			local lastChangedAfterLine = #afterLines - 1 -- 2367
+			while lastChangedBeforeLine >= firstChangedLine and lastChangedAfterLine >= firstChangedLine and beforeLines[lastChangedBeforeLine + 1] == afterLines[lastChangedAfterLine + 1] do -- 2367
+				lastChangedBeforeLine = lastChangedBeforeLine - 1 -- 2373
+				lastChangedAfterLine = lastChangedAfterLine - 1 -- 2374
+			end -- 2374
+			local previewStartLine = math.max(0, firstChangedLine - 3) -- 2376
+			local previewEndLine = math.max( -- 2377
+				math.min(#beforeLines - 1, lastChangedBeforeLine + 3), -- 2378
+				math.min(#afterLines - 1, lastChangedAfterLine + 3) -- 2379
+			) -- 2379
+			unifiedDiffLines[#unifiedDiffLines + 1] = ("@@ " .. tostring(previewStartLine + 1)) .. " @@" -- 2381
+			do -- 2381
+				local lineIndex = previewStartLine -- 2382
+				while lineIndex <= previewEndLine do -- 2382
+					do -- 2382
+						local beforeLine = lineIndex < #beforeLines and beforeLines[lineIndex + 1] or nil -- 2383
+						local afterLine = lineIndex < #afterLines and afterLines[lineIndex + 1] or nil -- 2384
+						local beforeChanged = lineIndex >= firstChangedLine and lineIndex <= lastChangedBeforeLine -- 2385
+						local afterChanged = lineIndex >= firstChangedLine and lineIndex <= lastChangedAfterLine -- 2386
+						if not beforeChanged and not afterChanged then -- 2386
+							local contextLine = afterLine ~= nil and afterLine or beforeLine -- 2388
+							if contextLine ~= nil then -- 2388
+								unifiedDiffLines[#unifiedDiffLines + 1] = " " .. contextLine -- 2389
+							end -- 2389
+							goto __continue332 -- 2390
 						end -- 2390
-					end -- 2390
-					::__continue332:: -- 2390
-					lineIndex = lineIndex + 1 -- 2379
-				end -- 2379
-			end -- 2379
-			return truncateContextSnippet( -- 2392
-				table.concat(unifiedDiffLines, "\n"), -- 2392
-				maxChars, -- 2392
-				"diff" -- 2392
-			) -- 2392
-		end -- 2350
-		local checkpointDiff = Tools.getCheckpointDiff(result.checkpointId) -- 2395
-		if not checkpointDiff.success then -- 2395
-			return result -- 2396
-		end -- 2396
-		local remainingContextBudget = contextLimits.totalChars -- 2397
-		local fileContextItems = {} -- 2398
-		local changedFiles = checkpointDiff.files -- 2399
-		local maxContextFiles = math.min(#changedFiles, contextLimits.maxFiles) -- 2400
-		do -- 2400
-			local fileIndex = 0 -- 2401
-			while fileIndex < maxContextFiles do -- 2401
-				if remainingContextBudget <= 0 then -- 2401
-					break -- 2402
-				end -- 2402
-				local changedFile = changedFiles[fileIndex + 1] -- 2403
-				local beforeContent = changedFile.beforeExists and changedFile.beforeContent or "" -- 2404
-				local afterContent = changedFile.afterExists and changedFile.afterContent or "" -- 2405
-				local contextItem = { -- 2406
-					path = changedFile.path, -- 2407
-					op = changedFile.op, -- 2408
-					checkpointId = result.checkpointId, -- 2409
-					checkpointSeq = result.checkpointSeq, -- 2410
-					beforeExists = changedFile.beforeExists, -- 2411
-					afterExists = changedFile.afterExists, -- 2412
-					beforeBytes = #beforeContent, -- 2413
-					afterBytes = #afterContent, -- 2414
-					diffPreview = "", -- 2415
-					lineCount = changedFile.afterExists and countLines(afterContent) or 0, -- 2416
-					contentTruncated = false, -- 2417
-					fileListTruncated = #changedFiles > contextLimits.maxFiles -- 2418
-				} -- 2418
-				if changedFile.afterExists then -- 2418
-					if #afterContent <= contextLimits.fullContentChars and #afterContent <= remainingContextBudget then -- 2418
-						contextItem.afterContent = afterContent -- 2422
-						remainingContextBudget = remainingContextBudget - #afterContent -- 2423
-					else -- 2423
-						contextItem.afterContentPreview = truncateContextSnippet( -- 2425
-							afterContent, -- 2426
-							math.min( -- 2427
-								contextLimits.previewChars, -- 2427
-								math.max(400, remainingContextBudget) -- 2427
-							), -- 2427
-							"afterContent" -- 2428
-						) -- 2428
-						remainingContextBudget = remainingContextBudget - #contextItem.afterContentPreview -- 2430
-						contextItem.contentTruncated = true -- 2431
-					end -- 2431
-				end -- 2431
-				local diffPreview = buildUnifiedDiffPreview( -- 2434
-					changedFile.path, -- 2435
-					beforeContent, -- 2436
-					afterContent, -- 2437
-					math.min( -- 2438
-						contextLimits.diffChars, -- 2438
-						math.max(400, remainingContextBudget) -- 2438
-					) -- 2438
-				) -- 2438
-				contextItem.diffPreview = diffPreview -- 2440
-				remainingContextBudget = remainingContextBudget - #diffPreview -- 2441
-				if not changedFile.afterExists and beforeContent ~= "" then -- 2441
-					contextItem.beforeContentPreview = truncateContextSnippet( -- 2443
-						beforeContent, -- 2444
-						math.min( -- 2445
-							contextLimits.previewChars, -- 2445
-							math.max(400, remainingContextBudget) -- 2445
-						), -- 2445
-						"beforeContent" -- 2446
-					) -- 2446
-					remainingContextBudget = remainingContextBudget - #contextItem.beforeContentPreview -- 2448
-					if #beforeContent > contextLimits.previewChars then -- 2448
-						contextItem.contentTruncated = true -- 2449
-					end -- 2449
-				end -- 2449
-				fileContextItems[#fileContextItems + 1] = contextItem -- 2451
-				fileIndex = fileIndex + 1 -- 2401
-			end -- 2401
-		end -- 2401
-		if #fileContextItems == 0 then -- 2401
-			return result -- 2453
-		end -- 2453
-		return __TS__ObjectAssign({}, result, {fileContext = fileContextItems}, #changedFiles > maxContextFiles and ({truncatedFileContextItems = #changedFiles - maxContextFiles}) or ({})) -- 2454
-	end -- 2454
-	return result -- 2461
-end -- 2312
-local function completeStoppedToolAction(shared, action) -- 2464
-	action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2465
-	if not action.result then -- 2465
-		action.execution = {status = "STOPPED"} -- 2467
-		action.result = { -- 2468
-			success = false, -- 2468
-			code = "TOOL_CANCELLED", -- 2468
-			message = getCancelledReason(shared) -- 2468
-		} -- 2468
-	end -- 2468
-	appendToolResultMessage(shared, action) -- 2470
-	emitAgentFinishEvent(shared, action) -- 2471
-	emitCheckpointEventForAction(shared, action) -- 2472
-end -- 2464
-BatchToolAction = __TS__Class() -- 2475
-BatchToolAction.name = "BatchToolAction" -- 2475
-__TS__ClassExtends(BatchToolAction, Node) -- 2475
-function BatchToolAction.prototype.prep(self, shared) -- 2476
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2476
-		return ____awaiter_resolve(nil, {shared = shared, actions = shared.pendingToolActions or ({})}) -- 2476
-	end) -- 2476
-end -- 2476
-function BatchToolAction.prototype.exec(self, input) -- 2480
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2480
-		local shared = input.shared -- 2481
-		local spawnedBeforeBatch = shared.workflow.hasSpawnedSubAgentThisTask == true -- 2482
-		local recovering = __TS__ArraySome( -- 2485
-			input.actions, -- 2485
-			function(____, action) return action.prefixRecoveryChain ~= nil end -- 2485
-		) -- 2485
-		local batches = partitionAgentToolCalls( -- 2486
-			input.actions, -- 2486
-			function(tool) return not recovering and AgentToolRegistry.canRunToolInParallel(tool) end -- 2486
-		) -- 2486
-		local parallelBatchCount = #__TS__ArrayFilter( -- 2487
-			batches, -- 2487
-			function(____, b) return b.isConcurrencySafe end -- 2487
-		) -- 2487
-		local serialBatchCount = #__TS__ArrayFilter( -- 2488
-			batches, -- 2488
-			function(____, b) return not b.isConcurrencySafe end -- 2488
+						if beforeChanged and beforeLine ~= nil then -- 2390
+							unifiedDiffLines[#unifiedDiffLines + 1] = "-" .. beforeLine -- 2392
+						end -- 2392
+						if afterChanged and afterLine ~= nil then -- 2392
+							unifiedDiffLines[#unifiedDiffLines + 1] = "+" .. afterLine -- 2393
+						end -- 2393
+					end -- 2393
+					::__continue332:: -- 2393
+					lineIndex = lineIndex + 1 -- 2382
+				end -- 2382
+			end -- 2382
+			return truncateContextSnippet( -- 2395
+				table.concat(unifiedDiffLines, "\n"), -- 2395
+				maxChars, -- 2395
+				"diff" -- 2395
+			) -- 2395
+		end -- 2353
+		local checkpointDiff = Tools.getCheckpointDiff(result.checkpointId) -- 2398
+		if not checkpointDiff.success then -- 2398
+			return result -- 2399
+		end -- 2399
+		local remainingContextBudget = contextLimits.totalChars -- 2400
+		local fileContextItems = {} -- 2401
+		local changedFiles = checkpointDiff.files -- 2402
+		local maxContextFiles = math.min(#changedFiles, contextLimits.maxFiles) -- 2403
+		do -- 2403
+			local fileIndex = 0 -- 2404
+			while fileIndex < maxContextFiles do -- 2404
+				if remainingContextBudget <= 0 then -- 2404
+					break -- 2405
+				end -- 2405
+				local changedFile = changedFiles[fileIndex + 1] -- 2406
+				local beforeContent = changedFile.beforeExists and changedFile.beforeContent or "" -- 2407
+				local afterContent = changedFile.afterExists and changedFile.afterContent or "" -- 2408
+				local contextItem = { -- 2409
+					path = changedFile.path, -- 2410
+					op = changedFile.op, -- 2411
+					checkpointId = result.checkpointId, -- 2412
+					checkpointSeq = result.checkpointSeq, -- 2413
+					beforeExists = changedFile.beforeExists, -- 2414
+					afterExists = changedFile.afterExists, -- 2415
+					beforeBytes = #beforeContent, -- 2416
+					afterBytes = #afterContent, -- 2417
+					diffPreview = "", -- 2418
+					lineCount = changedFile.afterExists and countLines(afterContent) or 0, -- 2419
+					contentTruncated = false, -- 2420
+					fileListTruncated = #changedFiles > contextLimits.maxFiles -- 2421
+				} -- 2421
+				if changedFile.afterExists then -- 2421
+					if #afterContent <= contextLimits.fullContentChars and #afterContent <= remainingContextBudget then -- 2421
+						contextItem.afterContent = afterContent -- 2425
+						remainingContextBudget = remainingContextBudget - #afterContent -- 2426
+					else -- 2426
+						contextItem.afterContentPreview = truncateContextSnippet( -- 2428
+							afterContent, -- 2429
+							math.min( -- 2430
+								contextLimits.previewChars, -- 2430
+								math.max(400, remainingContextBudget) -- 2430
+							), -- 2430
+							"afterContent" -- 2431
+						) -- 2431
+						remainingContextBudget = remainingContextBudget - #contextItem.afterContentPreview -- 2433
+						contextItem.contentTruncated = true -- 2434
+					end -- 2434
+				end -- 2434
+				local diffPreview = buildUnifiedDiffPreview( -- 2437
+					changedFile.path, -- 2438
+					beforeContent, -- 2439
+					afterContent, -- 2440
+					math.min( -- 2441
+						contextLimits.diffChars, -- 2441
+						math.max(400, remainingContextBudget) -- 2441
+					) -- 2441
+				) -- 2441
+				contextItem.diffPreview = diffPreview -- 2443
+				remainingContextBudget = remainingContextBudget - #diffPreview -- 2444
+				if not changedFile.afterExists and beforeContent ~= "" then -- 2444
+					contextItem.beforeContentPreview = truncateContextSnippet( -- 2446
+						beforeContent, -- 2447
+						math.min( -- 2448
+							contextLimits.previewChars, -- 2448
+							math.max(400, remainingContextBudget) -- 2448
+						), -- 2448
+						"beforeContent" -- 2449
+					) -- 2449
+					remainingContextBudget = remainingContextBudget - #contextItem.beforeContentPreview -- 2451
+					if #beforeContent > contextLimits.previewChars then -- 2451
+						contextItem.contentTruncated = true -- 2452
+					end -- 2452
+				end -- 2452
+				fileContextItems[#fileContextItems + 1] = contextItem -- 2454
+				fileIndex = fileIndex + 1 -- 2404
+			end -- 2404
+		end -- 2404
+		if #fileContextItems == 0 then -- 2404
+			return result -- 2456
+		end -- 2456
+		return __TS__ObjectAssign({}, result, {fileContext = fileContextItems}, #changedFiles > maxContextFiles and ({truncatedFileContextItems = #changedFiles - maxContextFiles}) or ({})) -- 2457
+	end -- 2457
+	return result -- 2464
+end -- 2315
+local function completeStoppedToolAction(shared, action) -- 2467
+	action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2468
+	if not action.result then -- 2468
+		action.execution = {status = "STOPPED"} -- 2470
+		action.result = { -- 2471
+			success = false, -- 2471
+			code = "TOOL_CANCELLED", -- 2471
+			message = getCancelledReason(shared) -- 2471
+		} -- 2471
+	end -- 2471
+	appendToolResultMessage(shared, action) -- 2473
+	emitAgentFinishEvent(shared, action) -- 2474
+	emitCheckpointEventForAction(shared, action) -- 2475
+end -- 2467
+BatchToolAction = __TS__Class() -- 2478
+BatchToolAction.name = "BatchToolAction" -- 2478
+__TS__ClassExtends(BatchToolAction, Node) -- 2478
+function BatchToolAction.prototype.prep(self, shared) -- 2479
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2479
+		return ____awaiter_resolve(nil, {shared = shared, actions = shared.pendingToolActions or ({})}) -- 2479
+	end) -- 2479
+end -- 2479
+function BatchToolAction.prototype.exec(self, input) -- 2483
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2483
+		local shared = input.shared -- 2484
+		local spawnedBeforeBatch = shared.workflow.hasSpawnedSubAgentThisTask == true -- 2485
+		local recovering = __TS__ArraySome( -- 2488
+			input.actions, -- 2488
+			function(____, action) return action.prefixRecoveryChain ~= nil end -- 2488
 		) -- 2488
-		AgentUtils.Log( -- 2489
-			"Info", -- 2489
-			(((("[CodingAgent] smart batch partition total=" .. tostring(#input.actions)) .. " parallel_batches=") .. tostring(parallelBatchCount)) .. " serial_batches=") .. tostring(serialBatchCount) -- 2489
+		local batches = partitionAgentToolCalls( -- 2489
+			input.actions, -- 2489
+			function(tool) return not recovering and AgentToolRegistry.canRunToolInParallel(tool) end -- 2489
 		) -- 2489
-		do -- 2489
-			local batchIdx = 0 -- 2491
-			while batchIdx < #batches do -- 2491
-				do -- 2491
-					local batch = batches[batchIdx + 1] -- 2492
-					if shared.stopToken.stopped then -- 2492
-						for ____, action in ipairs(batch.actions) do -- 2494
-							completeStoppedToolAction(shared, action) -- 2495
-						end -- 2495
-						goto __continue356 -- 2497
-					end -- 2497
-					if batch.isConcurrencySafe and #batch.actions > 1 then -- 2497
-						AgentUtils.Log( -- 2501
-							"Info", -- 2501
-							(((("[CodingAgent] batch " .. tostring(batchIdx + 1)) .. "/") .. tostring(#batches)) .. " parallel count=") .. tostring(#batch.actions) -- 2501
-						) -- 2501
-						do -- 2501
-							local i = 0 -- 2502
-							while i < #batch.actions do -- 2502
-								emitAgentStartEvent(shared, batch.actions[i + 1]) -- 2503
-								i = i + 1 -- 2502
-							end -- 2502
-						end -- 2502
-						__TS__Await(__TS__PromiseAll(__TS__ArrayMap( -- 2505
-							batch.actions, -- 2505
-							function(____, action) -- 2505
-								return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2505
-									if shared.stopToken.stopped then -- 2505
-										action.execution = {status = "STOPPED"} -- 2507
-										action.result = { -- 2508
-											success = false, -- 2508
-											code = "TOOL_CANCELLED", -- 2508
-											message = getCancelledReason(shared) -- 2508
-										} -- 2508
-										return ____awaiter_resolve(nil, action) -- 2508
-									end -- 2508
-									local result = __TS__Await(executeToolActionSafely(shared, action)) -- 2511
-									action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2512
-									action.result = sanitizeToolActionResultForHistory(action, result) -- 2513
-									return ____awaiter_resolve(nil, action) -- 2513
-								end) -- 2513
+		local parallelBatchCount = #__TS__ArrayFilter( -- 2490
+			batches, -- 2490
+			function(____, b) return b.isConcurrencySafe end -- 2490
+		) -- 2490
+		local serialBatchCount = #__TS__ArrayFilter( -- 2491
+			batches, -- 2491
+			function(____, b) return not b.isConcurrencySafe end -- 2491
+		) -- 2491
+		AgentUtils.Log( -- 2492
+			"Info", -- 2492
+			(((("[CodingAgent] smart batch partition total=" .. tostring(#input.actions)) .. " parallel_batches=") .. tostring(parallelBatchCount)) .. " serial_batches=") .. tostring(serialBatchCount) -- 2492
+		) -- 2492
+		do -- 2492
+			local batchIdx = 0 -- 2494
+			while batchIdx < #batches do -- 2494
+				do -- 2494
+					local batch = batches[batchIdx + 1] -- 2495
+					if shared.stopToken.stopped then -- 2495
+						for ____, action in ipairs(batch.actions) do -- 2497
+							completeStoppedToolAction(shared, action) -- 2498
+						end -- 2498
+						goto __continue356 -- 2500
+					end -- 2500
+					if batch.isConcurrencySafe and #batch.actions > 1 then -- 2500
+						AgentUtils.Log( -- 2504
+							"Info", -- 2504
+							(((("[CodingAgent] batch " .. tostring(batchIdx + 1)) .. "/") .. tostring(#batches)) .. " parallel count=") .. tostring(#batch.actions) -- 2504
+						) -- 2504
+						do -- 2504
+							local i = 0 -- 2505
+							while i < #batch.actions do -- 2505
+								emitAgentStartEvent(shared, batch.actions[i + 1]) -- 2506
+								i = i + 1 -- 2505
 							end -- 2505
-						))) -- 2505
-						do -- 2505
-							local i = 0 -- 2516
-							while i < #batch.actions do -- 2516
-								local action = batch.actions[i + 1] -- 2517
-								if not action.result then -- 2517
-									action.execution = {status = "FAILED"} -- 2519
-									action.result = {success = false, message = "tool did not produce a result"} -- 2520
-								end -- 2520
-								appendToolResultMessage(shared, action) -- 2522
-								emitAgentFinishEvent(shared, action) -- 2523
-								emitCheckpointEventForAction(shared, action) -- 2524
-								i = i + 1 -- 2516
-							end -- 2516
-						end -- 2516
-					else -- 2516
-						AgentUtils.Log( -- 2527
-							"Info", -- 2527
-							(((("[CodingAgent] batch " .. tostring(batchIdx + 1)) .. "/") .. tostring(#batches)) .. " serial count=") .. tostring(#batch.actions) -- 2527
-						) -- 2527
-						do -- 2527
-							local i = 0 -- 2528
-							while i < #batch.actions do -- 2528
-								local action = batch.actions[i + 1] -- 2529
-								emitAgentStartEvent(shared, action) -- 2530
-								local result = __TS__Await(executeToolActionSafely(shared, action)) -- 2531
-								action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2532
-								action.result = sanitizeToolActionResultForHistory(action, result) -- 2533
-								appendToolResultMessage(shared, action) -- 2534
-								emitAgentFinishEvent(shared, action) -- 2535
-								emitCheckpointEventForAction(shared, action) -- 2536
-								persistHistoryState(shared) -- 2537
-								if shared.stopToken.stopped then -- 2537
-									do -- 2537
-										local j = i + 1 -- 2539
-										while j < #batch.actions do -- 2539
-											completeStoppedToolAction(shared, batch.actions[j + 1]) -- 2540
-											j = j + 1 -- 2539
-										end -- 2539
-									end -- 2539
-									break -- 2542
-								end -- 2542
-								i = i + 1 -- 2528
-							end -- 2528
-						end -- 2528
-					end -- 2528
-				end -- 2528
-				::__continue356:: -- 2528
-				batchIdx = batchIdx + 1 -- 2491
-			end -- 2491
-		end -- 2491
-		local spawnSeen = spawnedBeforeBatch -- 2547
-		local didDelegatedForegroundWork = false -- 2548
-		do -- 2548
-			local i = 0 -- 2549
-			while i < #input.actions do -- 2549
-				do -- 2549
-					local action = input.actions[i + 1] -- 2550
-					if action.tool == "spawn_agent" then -- 2550
-						local ____opt_97 = action.result -- 2550
-						if (____opt_97 and ____opt_97.success) == true then -- 2550
-							spawnSeen = true -- 2552
-						end -- 2552
-						goto __continue375 -- 2553
-					end -- 2553
-					if spawnSeen then -- 2553
-						didDelegatedForegroundWork = true -- 2556
+						end -- 2505
+						__TS__Await(__TS__PromiseAll(__TS__ArrayMap( -- 2508
+							batch.actions, -- 2508
+							function(____, action) -- 2508
+								return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2508
+									if shared.stopToken.stopped then -- 2508
+										action.execution = {status = "STOPPED"} -- 2510
+										action.result = { -- 2511
+											success = false, -- 2511
+											code = "TOOL_CANCELLED", -- 2511
+											message = getCancelledReason(shared) -- 2511
+										} -- 2511
+										return ____awaiter_resolve(nil, action) -- 2511
+									end -- 2511
+									local result = __TS__Await(executeToolActionSafely(shared, action)) -- 2514
+									action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2515
+									action.result = sanitizeToolActionResultForHistory(action, result) -- 2516
+									return ____awaiter_resolve(nil, action) -- 2516
+								end) -- 2516
+							end -- 2508
+						))) -- 2508
+						do -- 2508
+							local i = 0 -- 2519
+							while i < #batch.actions do -- 2519
+								local action = batch.actions[i + 1] -- 2520
+								if not action.result then -- 2520
+									action.execution = {status = "FAILED"} -- 2522
+									action.result = {success = false, message = "tool did not produce a result"} -- 2523
+								end -- 2523
+								appendToolResultMessage(shared, action) -- 2525
+								emitAgentFinishEvent(shared, action) -- 2526
+								emitCheckpointEventForAction(shared, action) -- 2527
+								i = i + 1 -- 2519
+							end -- 2519
+						end -- 2519
+					else -- 2519
+						AgentUtils.Log( -- 2530
+							"Info", -- 2530
+							(((("[CodingAgent] batch " .. tostring(batchIdx + 1)) .. "/") .. tostring(#batches)) .. " serial count=") .. tostring(#batch.actions) -- 2530
+						) -- 2530
+						do -- 2530
+							local i = 0 -- 2531
+							while i < #batch.actions do -- 2531
+								local action = batch.actions[i + 1] -- 2532
+								emitAgentStartEvent(shared, action) -- 2533
+								local result = __TS__Await(executeToolActionSafely(shared, action)) -- 2534
+								action.params = sanitizeActionParamsForHistory(action.tool, action.params) -- 2535
+								action.result = sanitizeToolActionResultForHistory(action, result) -- 2536
+								appendToolResultMessage(shared, action) -- 2537
+								emitAgentFinishEvent(shared, action) -- 2538
+								emitCheckpointEventForAction(shared, action) -- 2539
+								persistHistoryState(shared) -- 2540
+								if shared.stopToken.stopped then -- 2540
+									do -- 2540
+										local j = i + 1 -- 2542
+										while j < #batch.actions do -- 2542
+											completeStoppedToolAction(shared, batch.actions[j + 1]) -- 2543
+											j = j + 1 -- 2542
+										end -- 2542
+									end -- 2542
+									break -- 2545
+								end -- 2545
+								i = i + 1 -- 2531
+							end -- 2531
+						end -- 2531
+					end -- 2531
+				end -- 2531
+				::__continue356:: -- 2531
+				batchIdx = batchIdx + 1 -- 2494
+			end -- 2494
+		end -- 2494
+		local spawnSeen = spawnedBeforeBatch -- 2550
+		local didDelegatedForegroundWork = false -- 2551
+		do -- 2551
+			local i = 0 -- 2552
+			while i < #input.actions do -- 2552
+				do -- 2552
+					local action = input.actions[i + 1] -- 2553
+					if action.tool == "spawn_agent" then -- 2553
+						local ____opt_97 = action.result -- 2553
+						if (____opt_97 and ____opt_97.success) == true then -- 2553
+							spawnSeen = true -- 2555
+						end -- 2555
+						goto __continue375 -- 2556
 					end -- 2556
-				end -- 2556
-				::__continue375:: -- 2556
-				i = i + 1 -- 2549
-			end -- 2549
-		end -- 2549
-		if didDelegatedForegroundWork then -- 2549
-			shared.workflow.delegatedForegroundBatches = (shared.workflow.delegatedForegroundBatches or 0) + 1 -- 2560
-		end -- 2560
-		persistHistoryState(shared) -- 2562
-		return ____awaiter_resolve(nil, input.actions) -- 2562
-	end) -- 2562
-end -- 2480
-function BatchToolAction.prototype.post(self, shared, _prepRes, _execRes) -- 2566
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2566
-		shared.pendingToolActions = nil -- 2567
-		if shared.pendingPrefixCheckpoint then -- 2567
-			local checkpoint = shared.pendingPrefixCheckpoint -- 2569
-			shared.pendingPrefixCheckpoint = nil -- 2570
-			local count = checkpoint.boundary - shared.lastConsolidatedIndex + (type(shared.carryMessageIndex) == "number" and 1 or 0) -- 2571
-			if count > 0 then -- 2571
-				commitCompressedSessionState( -- 2572
-					shared, -- 2572
-					{ -- 2572
-						success = true, -- 2572
-						handoff = true, -- 2572
-						memoryUpdate = shared.memory.compressor:getStorage():readMemory(), -- 2572
-						summary = checkpoint.summary, -- 2572
-						compressedCount = count -- 2572
-					} -- 2572
-				) -- 2572
-			end -- 2572
-		end -- 2572
-		persistHistoryState(shared) -- 2574
-		if shared.workflow.waitingQuestionnaireId == nil then -- 2574
-			__TS__Await(maybeCompressHistory(shared)) -- 2578
-			persistHistoryState(shared) -- 2579
-		end -- 2579
-		return ____awaiter_resolve(nil, shared.workflow.waitingQuestionnaireId ~= nil and "done" or "main") -- 2579
-	end) -- 2579
-end -- 2566
-local EndNode = __TS__Class() -- 2599
-EndNode.name = "EndNode" -- 2599
-__TS__ClassExtends(EndNode, Node) -- 2599
-function EndNode.prototype.post(self, _shared, _prepRes, _execRes) -- 2600
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2600
-		return ____awaiter_resolve(nil, nil) -- 2600
-	end) -- 2600
-end -- 2600
-local CodingAgentFlow = __TS__Class() -- 2605
-CodingAgentFlow.name = "CodingAgentFlow" -- 2605
-__TS__ClassExtends(CodingAgentFlow, Flow) -- 2605
-function CodingAgentFlow.prototype.____constructor(self, _role) -- 2606
-	local main = __TS__New(MainDecisionAgent, 1, 0) -- 2607
-	local batch = __TS__New(BatchToolAction, 1, 0) -- 2608
-	local done = __TS__New(EndNode, 1, 0) -- 2609
-	main:on("batch_tools", batch) -- 2611
-	main:on("done", done) -- 2612
-	main:on("main", main) -- 2613
-	batch:on("main", main) -- 2615
-	batch:on("done", done) -- 2616
-	Flow.prototype.____constructor(self, main) -- 2618
-end -- 2606
-local function runCodingAgentAsync(options) -- 2655
-	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2655
-		if options.workDir == "" or not Content:isAbsolutePath(options.workDir) or not Content:exist(options.workDir) or not Content:isdir(options.workDir) then -- 2655
-			return ____awaiter_resolve(nil, {success = false, message = "workDir must be an existing absolute directory path"}) -- 2655
-		end -- 2655
-		local normalizedPrompt = ____exports.truncateAgentUserPrompt(options.prompt) -- 2659
-		local llmConfigRes = options.llmConfig and ({success = true, config = options.llmConfig}) or AgentUtils.getActiveLLMConfig() -- 2660
-		if llmConfigRes.success == false then -- 2660
-			return ____awaiter_resolve(nil, {success = false, message = llmConfigRes.message}) -- 2660
-		end -- 2660
-		local llmConfig = __TS__ObjectAssign({}, llmConfigRes.config) -- 2666
-		if not llmConfig.studioGateway and isOpenCodeGoEndpoint(llmConfig.url) and options.sessionId ~= nil then -- 2666
-			llmConfig.requestSessionId = getOrCreateSessionRequestId(options.sessionId) -- 2668
-			if llmConfig.requestSessionId == nil then -- 2668
-				return ____awaiter_resolve(nil, {success = false, message = "Could not persist the OpenCode Go conversation ID"}) -- 2668
-			end -- 2668
-		end -- 2668
-		local disabledAgentTools = __TS__ArraySlice(options.disabledAgentTools or ({})) -- 2673
-		local visionEnabled = __TS__ArrayIndexOf(disabledAgentTools, "analyze_image") < 0 -- 2674
-		local ____visionEnabled_106 -- 2675
-		if visionEnabled then -- 2675
-			____visionEnabled_106 = resolveTaskVisionBinding(llmConfig, AgentUtils.getSavedLLMConfigs) -- 2675
-		else -- 2675
-			____visionEnabled_106 = nil -- 2675
-		end -- 2675
-		local visionBinding = ____visionEnabled_106 -- 2675
-		local visionUnavailable = visionEnabled and not visionBinding -- 2676
-		if visionUnavailable then -- 2676
-			disabledAgentTools[#disabledAgentTools + 1] = "analyze_image" -- 2677
-		end -- 2677
-		local taskRes = options.taskId ~= nil and ({success = true, taskId = options.taskId}) or Tools.createTask(normalizedPrompt, options.workMode or "code") -- 2678
-		if not taskRes.success then -- 2678
-			return ____awaiter_resolve(nil, {success = false, message = taskRes.message}) -- 2678
+					if spawnSeen then -- 2556
+						didDelegatedForegroundWork = true -- 2559
+					end -- 2559
+				end -- 2559
+				::__continue375:: -- 2559
+				i = i + 1 -- 2552
+			end -- 2552
+		end -- 2552
+		if didDelegatedForegroundWork then -- 2552
+			shared.workflow.delegatedForegroundBatches = (shared.workflow.delegatedForegroundBatches or 0) + 1 -- 2563
+		end -- 2563
+		persistHistoryState(shared) -- 2565
+		return ____awaiter_resolve(nil, input.actions) -- 2565
+	end) -- 2565
+end -- 2483
+function BatchToolAction.prototype.post(self, shared, _prepRes, _execRes) -- 2569
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2569
+		shared.pendingToolActions = nil -- 2570
+		if shared.pendingPrefixCheckpoint then -- 2570
+			local checkpoint = shared.pendingPrefixCheckpoint -- 2572
+			shared.pendingPrefixCheckpoint = nil -- 2573
+			local count = checkpoint.boundary - shared.lastConsolidatedIndex + (type(shared.carryMessageIndex) == "number" and 1 or 0) -- 2574
+			if count > 0 then -- 2574
+				commitCompressedSessionState( -- 2575
+					shared, -- 2575
+					{ -- 2575
+						success = true, -- 2575
+						handoff = true, -- 2575
+						memoryUpdate = shared.memory.compressor:getStorage():readMemory(), -- 2575
+						summary = checkpoint.summary, -- 2575
+						compressedCount = count -- 2575
+					} -- 2575
+				) -- 2575
+			end -- 2575
+		end -- 2575
+		persistHistoryState(shared) -- 2577
+		if shared.workflow.waitingQuestionnaireId == nil then -- 2577
+			__TS__Await(maybeCompressHistory(shared)) -- 2581
+			persistHistoryState(shared) -- 2582
+		end -- 2582
+		return ____awaiter_resolve(nil, shared.workflow.waitingQuestionnaireId ~= nil and "done" or "main") -- 2582
+	end) -- 2582
+end -- 2569
+local EndNode = __TS__Class() -- 2602
+EndNode.name = "EndNode" -- 2602
+__TS__ClassExtends(EndNode, Node) -- 2602
+function EndNode.prototype.post(self, _shared, _prepRes, _execRes) -- 2603
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2603
+		return ____awaiter_resolve(nil, nil) -- 2603
+	end) -- 2603
+end -- 2603
+local CodingAgentFlow = __TS__Class() -- 2608
+CodingAgentFlow.name = "CodingAgentFlow" -- 2608
+__TS__ClassExtends(CodingAgentFlow, Flow) -- 2608
+function CodingAgentFlow.prototype.____constructor(self, _role) -- 2609
+	local main = __TS__New(MainDecisionAgent, 1, 0) -- 2610
+	local batch = __TS__New(BatchToolAction, 1, 0) -- 2611
+	local done = __TS__New(EndNode, 1, 0) -- 2612
+	main:on("batch_tools", batch) -- 2614
+	main:on("done", done) -- 2615
+	main:on("main", main) -- 2616
+	batch:on("main", main) -- 2618
+	batch:on("done", done) -- 2619
+	Flow.prototype.____constructor(self, main) -- 2621
+end -- 2609
+local function runCodingAgentAsync(options) -- 2658
+	return __TS__AsyncAwaiter(function(____awaiter_resolve) -- 2658
+		if options.workDir == "" or not Content:isAbsolutePath(options.workDir) or not Content:exist(options.workDir) or not Content:isdir(options.workDir) then -- 2658
+			return ____awaiter_resolve(nil, {success = false, message = "workDir must be an existing absolute directory path"}) -- 2658
+		end -- 2658
+		local normalizedPrompt = ____exports.truncateAgentUserPrompt(options.prompt) -- 2662
+		local llmConfigRes = options.llmConfig and ({success = true, config = options.llmConfig}) or AgentUtils.getActiveLLMConfig() -- 2663
+		if llmConfigRes.success == false then -- 2663
+			return ____awaiter_resolve(nil, {success = false, message = llmConfigRes.message}) -- 2663
+		end -- 2663
+		local llmConfig = __TS__ObjectAssign({}, llmConfigRes.config) -- 2669
+		if not llmConfig.studioGateway and isOpenCodeGoEndpoint(llmConfig.url) and options.sessionId ~= nil then -- 2669
+			llmConfig.requestSessionId = getOrCreateSessionRequestId(options.sessionId) -- 2671
+			if llmConfig.requestSessionId == nil then -- 2671
+				return ____awaiter_resolve(nil, {success = false, message = "Could not persist the OpenCode Go conversation ID"}) -- 2671
+			end -- 2671
+		end -- 2671
+		local disabledAgentTools = __TS__ArraySlice(options.disabledAgentTools or ({})) -- 2676
+		local visionEnabled = __TS__ArrayIndexOf(disabledAgentTools, "analyze_image") < 0 -- 2677
+		local ____visionEnabled_106 -- 2678
+		if visionEnabled then -- 2678
+			____visionEnabled_106 = resolveTaskVisionBinding(llmConfig, AgentUtils.getSavedLLMConfigs) -- 2678
+		else -- 2678
+			____visionEnabled_106 = nil -- 2678
 		end -- 2678
-		local compressor = __TS__New(MemoryCompressor, { -- 2685
-			compressionTargetThreshold = 0.5, -- 2686
-			maxCompressionRounds = 3, -- 2687
-			projectDir = options.workDir, -- 2688
-			llmConfig = llmConfig, -- 2689
-			promptPack = options.promptPack, -- 2690
-			scope = options.memoryScope -- 2691
-		}) -- 2691
-		local persistedSession = compressor:getStorage():readSessionState() -- 2693
-		local effectiveUserQuery = normalizedPrompt -- 2694
-		if options.resumeConversation == true and __TS__StringTrim(normalizedPrompt) == "" then -- 2694
-			do -- 2694
-				local i = #persistedSession.messages - 1 -- 2696
-				while i >= 0 do -- 2696
-					local message = persistedSession.messages[i + 1] -- 2697
-					if isTaskInstruction(message) and type(message.content) == "string" and __TS__StringTrim(message.content) ~= "" then -- 2697
-						effectiveUserQuery = message.content -- 2699
-						break -- 2700
-					end -- 2700
-					i = i - 1 -- 2696
-				end -- 2696
-			end -- 2696
-		end -- 2696
-		local promptPack = compressor:getPromptPack() -- 2704
-		local freshProject = inspectFreshProject(options.workDir) -- 2705
-		local freshProjectBuildPending = freshProject.fresh -- 2706
-		local freshProjectCodeFile = freshProject.codeFile -- 2707
-		local shared = { -- 2709
-			inputSource = options.inputSource, -- 2710
-			handoffSource = options.handoffSource, -- 2711
-			memoryScope = options.memoryScope or "main", -- 2712
-			sessionId = options.sessionId, -- 2713
-			taskId = taskRes.taskId, -- 2714
-			role = options.role or "main", -- 2715
-			maxSteps = math.max( -- 2716
-				1, -- 2716
-				math.floor(options.maxSteps or AgentConfig.AGENT_DEFAULTS.maxSteps) -- 2716
-			), -- 2716
-			llmMaxTry = math.max( -- 2717
-				1, -- 2717
-				math.floor(options.llmMaxTry or AgentConfig.AGENT_DEFAULTS.llmMaxTry) -- 2717
-			), -- 2717
-			step = math.max( -- 2718
-				0, -- 2718
-				math.floor(options.initialStep or 0) -- 2718
-			), -- 2718
-			agentStepCount = math.max( -- 2719
-				0, -- 2719
-				math.floor(options.initialAgentStepCount or 0) -- 2719
+		local visionBinding = ____visionEnabled_106 -- 2678
+		local visionUnavailable = visionEnabled and not visionBinding -- 2679
+		if visionUnavailable then -- 2679
+			disabledAgentTools[#disabledAgentTools + 1] = "analyze_image" -- 2680
+		end -- 2680
+		local taskRes = options.taskId ~= nil and ({success = true, taskId = options.taskId}) or Tools.createTask(normalizedPrompt, options.workMode or "code") -- 2681
+		if not taskRes.success then -- 2681
+			return ____awaiter_resolve(nil, {success = false, message = taskRes.message}) -- 2681
+		end -- 2681
+		local compressor = __TS__New(MemoryCompressor, { -- 2688
+			compressionTargetThreshold = 0.5, -- 2689
+			maxCompressionRounds = 3, -- 2690
+			projectDir = options.workDir, -- 2691
+			llmConfig = llmConfig, -- 2692
+			promptPack = options.promptPack, -- 2693
+			scope = options.memoryScope -- 2694
+		}) -- 2694
+		local persistedSession = compressor:getStorage():readSessionState() -- 2696
+		local effectiveUserQuery = normalizedPrompt -- 2697
+		if options.resumeConversation == true and __TS__StringTrim(normalizedPrompt) == "" then -- 2697
+			do -- 2697
+				local i = #persistedSession.messages - 1 -- 2699
+				while i >= 0 do -- 2699
+					local message = persistedSession.messages[i + 1] -- 2700
+					if isTaskInstruction(message) and type(message.content) == "string" and __TS__StringTrim(message.content) ~= "" then -- 2700
+						effectiveUserQuery = message.content -- 2702
+						break -- 2703
+					end -- 2703
+					i = i - 1 -- 2699
+				end -- 2699
+			end -- 2699
+		end -- 2699
+		local promptPack = compressor:getPromptPack() -- 2707
+		local freshProject = inspectFreshProject(options.workDir) -- 2708
+		local freshProjectBuildPending = freshProject.fresh -- 2709
+		local freshProjectCodeFile = freshProject.codeFile -- 2710
+		local shared = { -- 2712
+			inputSource = options.inputSource, -- 2713
+			handoffSource = options.handoffSource, -- 2714
+			memoryScope = options.memoryScope or "main", -- 2715
+			sessionId = options.sessionId, -- 2716
+			taskId = taskRes.taskId, -- 2717
+			role = options.role or "main", -- 2718
+			maxSteps = math.max( -- 2719
+				1, -- 2719
+				math.floor(options.maxSteps or AgentConfig.AGENT_DEFAULTS.maxSteps) -- 2719
 			), -- 2719
-			done = false, -- 2720
-			stopToken = options.stopToken or ({stopped = false}), -- 2721
-			repeatedOutput = __TS__New(RepeatedOutputRecovery), -- 2722
-			response = "", -- 2723
-			userQuery = effectiveUserQuery, -- 2724
-			workingDir = options.workDir, -- 2725
-			useChineseResponse = options.useChineseResponse == true, -- 2726
-			workMode = options.workMode or "code", -- 2727
-			llmOptions = buildRawLLMOptions(llmConfig, options.llmOptions), -- 2728
-			visionBinding = visionBinding, -- 2729
-			visionUnavailable = visionUnavailable, -- 2730
-			llmConfig = llmConfig, -- 2731
-			onEvent = options.onEvent, -- 2732
-			promptPack = promptPack, -- 2733
-			history = {}, -- 2734
-			messages = persistedSession.messages, -- 2735
-			lastConsolidatedIndex = persistedSession.lastConsolidatedIndex, -- 2736
-			carryMessageIndex = persistedSession.carryMessageIndex, -- 2737
-			resumeCheckpointPending = persistedSession.lastConsolidatedIndex > 0, -- 2738
-			workflow = {freshProjectBuildPending = freshProjectBuildPending, freshProjectCodeFile = freshProjectCodeFile, hasSpawnedSubAgentThisTask = false, delegatedForegroundBatches = 0}, -- 2739
-			memory = {compressor = compressor}, -- 2746
-			skills = {loader = AgentSkills.createSkillsLoader({ -- 2750
-				projectDir = options.workDir, -- 2752
-				disabledAgentTools = disabledAgentTools, -- 2753
-				workMode = options.workMode or "code", -- 2754
-				allowedAgentTools = AgentToolRegistry.getAllowedToolsForRole(options.role or "main", {workMode = options.workMode or "code", disabledAgentTools = disabledAgentTools}) -- 2755
-			})}, -- 2755
-			spawnSubAgent = options.spawnSubAgent, -- 2761
-			listSubAgents = options.listSubAgents, -- 2762
-			publishQuestionnaire = options.publishQuestionnaire, -- 2763
-			disabledAgentTools = disabledAgentTools, -- 2764
-			tokenUsage = options.initialTokenUsage -- 2765
-		} -- 2765
-		local ____hasReturned, ____returnValue -- 2765
-		local ____try = __TS__AsyncAwaiter(function() -- 2765
-			restoreValidationState(shared) -- 2769
-			if shared.workMode == "plan" then -- 2769
-				local planDocuments = AgentRuntimePolicy.ensureAgentPlanDocuments(shared.workingDir) -- 2771
-				if not planDocuments.success then -- 2771
-					Tools.setTaskStatus(shared.taskId, "FAILED") -- 2773
-					____hasReturned = true -- 2774
-					____returnValue = {success = false, taskId = shared.taskId, message = planDocuments.message} -- 2774
-					return -- 2774
-				end -- 2774
-			end -- 2774
-			emitAgentEvent(shared, { -- 2777
-				type = "task_started", -- 2778
-				sessionId = shared.sessionId, -- 2779
-				taskId = shared.taskId, -- 2780
-				prompt = shared.userQuery, -- 2781
-				workDir = shared.workingDir, -- 2782
-				maxSteps = shared.maxSteps, -- 2783
-				resumed = options.resumeTask == true -- 2784
-			}) -- 2784
-			if shared.stopToken.stopped then -- 2784
-				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2787
-				____hasReturned = true -- 2788
-				____returnValue = emitAgentTaskFinishEvent( -- 2788
-					shared, -- 2788
-					false, -- 2788
-					getCancelledReason(shared) -- 2788
-				) -- 2788
-				return -- 2788
-			end -- 2788
-			Tools.setTaskStatus(shared.taskId, "RUNNING") -- 2790
-			local ____temp_107 -- 2791
-			if options.resumeConversation == true then -- 2791
-				____temp_107 = nil -- 2791
-			else -- 2791
-				____temp_107 = getPromptCommand(shared.userQuery) -- 2791
+			llmMaxTry = math.max( -- 2720
+				1, -- 2720
+				math.floor(options.llmMaxTry or AgentConfig.AGENT_DEFAULTS.llmMaxTry) -- 2720
+			), -- 2720
+			step = math.max( -- 2721
+				0, -- 2721
+				math.floor(options.initialStep or 0) -- 2721
+			), -- 2721
+			agentStepCount = math.max( -- 2722
+				0, -- 2722
+				math.floor(options.initialAgentStepCount or 0) -- 2722
+			), -- 2722
+			done = false, -- 2723
+			stopToken = options.stopToken or ({stopped = false}), -- 2724
+			repeatedOutput = __TS__New(RepeatedOutputRecovery), -- 2725
+			response = "", -- 2726
+			userQuery = effectiveUserQuery, -- 2727
+			workingDir = options.workDir, -- 2728
+			useChineseResponse = options.useChineseResponse == true, -- 2729
+			workMode = options.workMode or "code", -- 2730
+			llmOptions = buildRawLLMOptions(llmConfig, options.llmOptions), -- 2731
+			visionBinding = visionBinding, -- 2732
+			visionUnavailable = visionUnavailable, -- 2733
+			llmConfig = llmConfig, -- 2734
+			onEvent = options.onEvent, -- 2735
+			promptPack = promptPack, -- 2736
+			history = {}, -- 2737
+			messages = persistedSession.messages, -- 2738
+			lastConsolidatedIndex = persistedSession.lastConsolidatedIndex, -- 2739
+			carryMessageIndex = persistedSession.carryMessageIndex, -- 2740
+			resumeCheckpointPending = persistedSession.lastConsolidatedIndex > 0, -- 2741
+			workflow = {freshProjectBuildPending = freshProjectBuildPending, freshProjectCodeFile = freshProjectCodeFile, hasSpawnedSubAgentThisTask = false, delegatedForegroundBatches = 0}, -- 2742
+			memory = {compressor = compressor}, -- 2749
+			skills = {loader = AgentSkills.createSkillsLoader({ -- 2753
+				projectDir = options.workDir, -- 2755
+				disabledAgentTools = disabledAgentTools, -- 2756
+				workMode = options.workMode or "code", -- 2757
+				allowedAgentTools = AgentToolRegistry.getAllowedToolsForRole(options.role or "main", {workMode = options.workMode or "code", disabledAgentTools = disabledAgentTools}) -- 2758
+			})}, -- 2758
+			spawnSubAgent = options.spawnSubAgent, -- 2764
+			listSubAgents = options.listSubAgents, -- 2765
+			publishQuestionnaire = options.publishQuestionnaire, -- 2766
+			disabledAgentTools = disabledAgentTools, -- 2767
+			tokenUsage = options.initialTokenUsage -- 2768
+		} -- 2768
+		local ____hasReturned, ____returnValue -- 2768
+		local ____try = __TS__AsyncAwaiter(function() -- 2768
+			restoreValidationState(shared) -- 2772
+			if shared.workMode == "plan" then -- 2772
+				local planDocuments = AgentRuntimePolicy.ensureAgentPlanDocuments(shared.workingDir, shared.memoryScope) -- 2774
+				if not planDocuments.success then -- 2774
+					Tools.setTaskStatus(shared.taskId, "FAILED") -- 2776
+					____hasReturned = true -- 2777
+					____returnValue = {success = false, taskId = shared.taskId, message = planDocuments.message} -- 2777
+					return -- 2777
+				end -- 2777
+			end -- 2777
+			emitAgentEvent(shared, { -- 2780
+				type = "task_started", -- 2781
+				sessionId = shared.sessionId, -- 2782
+				taskId = shared.taskId, -- 2783
+				prompt = shared.userQuery, -- 2784
+				workDir = shared.workingDir, -- 2785
+				maxSteps = shared.maxSteps, -- 2786
+				resumed = options.resumeTask == true -- 2787
+			}) -- 2787
+			if shared.stopToken.stopped then -- 2787
+				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2790
+				____hasReturned = true -- 2791
+				____returnValue = emitAgentTaskFinishEvent( -- 2791
+					shared, -- 2791
+					false, -- 2791
+					getCancelledReason(shared) -- 2791
+				) -- 2791
+				return -- 2791
 			end -- 2791
-			local promptCommand = ____temp_107 -- 2791
-			if promptCommand == "clear" then -- 2791
-				____hasReturned = true -- 2793
-				____returnValue = clearSessionHistory(shared) -- 2793
-				return -- 2793
-			end -- 2793
-			if promptCommand == "compact" then -- 2793
-				if shared.role == "sub" then -- 2793
-					Tools.setTaskStatus(shared.taskId, "FAILED") -- 2797
-					____hasReturned = true -- 2798
-					____returnValue = emitAgentTaskFinishEvent(shared, false, shared.useChineseResponse and "子代理会话不支持 /compact。" or "Sub-agent sessions do not support /compact.") -- 2798
-					return -- 2798
-				end -- 2798
-				____hasReturned = true -- 2806
-				____returnValue = __TS__Await(compactAllHistory(shared)) -- 2806
-				return -- 2806
-			end -- 2806
-			__TS__Await(maybeCompressHistory(shared, true, options.resumeConversation == true and "" or normalizedPrompt)) -- 2808
-			if shared.stopToken.stopped then -- 2808
-				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2810
-				____hasReturned = true -- 2811
-				____returnValue = emitAgentTaskFinishEvent( -- 2811
-					shared, -- 2811
-					false, -- 2811
-					getCancelledReason(shared) -- 2811
-				) -- 2811
-				return -- 2811
-			end -- 2811
-			if options.resumeConversation ~= true then -- 2811
-				appendConversationMessage(shared, { -- 2814
-					role = "user", -- 2815
-					content = normalizedPrompt, -- 2816
-					inputKind = "prompt", -- 2817
-					inputId = options.inputId, -- 2817
-					taskId = shared.taskId -- 2817
-				}) -- 2817
-				persistHistoryState(shared) -- 2819
-				if options.inputId ~= nil then -- 2819
-					local ____opt_108 = shared.inputSource -- 2819
-					if ____opt_108 ~= nil then -- 2819
-						____opt_108.delivered(options.inputId, 0) -- 2820
-					end -- 2820
-				end -- 2820
-			end -- 2820
-			local flow = __TS__New(CodingAgentFlow, shared.role) -- 2822
-			__TS__Await(flow:run(shared)) -- 2823
-			if shared.stopToken.stopped then -- 2823
-				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2825
-				____hasReturned = true -- 2826
-				____returnValue = emitAgentTaskFinishEvent( -- 2826
-					shared, -- 2826
-					false, -- 2826
-					getCancelledReason(shared) -- 2826
-				) -- 2826
-				return -- 2826
-			end -- 2826
-			if shared.error then -- 2826
+			Tools.setTaskStatus(shared.taskId, "RUNNING") -- 2793
+			local ____temp_107 -- 2794
+			if options.resumeConversation == true then -- 2794
+				____temp_107 = nil -- 2794
+			else -- 2794
+				____temp_107 = getPromptCommand(shared.userQuery) -- 2794
+			end -- 2794
+			local promptCommand = ____temp_107 -- 2794
+			if promptCommand == "clear" then -- 2794
+				____hasReturned = true -- 2796
+				____returnValue = clearSessionHistory(shared) -- 2796
+				return -- 2796
+			end -- 2796
+			if promptCommand == "compact" then -- 2796
+				if shared.role == "sub" then -- 2796
+					Tools.setTaskStatus(shared.taskId, "FAILED") -- 2800
+					____hasReturned = true -- 2801
+					____returnValue = emitAgentTaskFinishEvent(shared, false, shared.useChineseResponse and "子代理会话不支持 /compact。" or "Sub-agent sessions do not support /compact.") -- 2801
+					return -- 2801
+				end -- 2801
+				____hasReturned = true -- 2809
+				____returnValue = __TS__Await(compactAllHistory(shared)) -- 2809
+				return -- 2809
+			end -- 2809
+			__TS__Await(maybeCompressHistory(shared, true, options.resumeConversation == true and "" or normalizedPrompt)) -- 2811
+			if shared.stopToken.stopped then -- 2811
+				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2813
+				____hasReturned = true -- 2814
+				____returnValue = emitAgentTaskFinishEvent( -- 2814
+					shared, -- 2814
+					false, -- 2814
+					getCancelledReason(shared) -- 2814
+				) -- 2814
+				return -- 2814
+			end -- 2814
+			if options.resumeConversation ~= true then -- 2814
+				appendConversationMessage(shared, { -- 2817
+					role = "user", -- 2818
+					content = normalizedPrompt, -- 2819
+					inputKind = "prompt", -- 2820
+					inputId = options.inputId, -- 2820
+					taskId = shared.taskId -- 2820
+				}) -- 2820
+				persistHistoryState(shared) -- 2822
+				if options.inputId ~= nil then -- 2822
+					local ____opt_108 = shared.inputSource -- 2822
+					if ____opt_108 ~= nil then -- 2822
+						____opt_108.delivered(options.inputId, 0) -- 2823
+					end -- 2823
+				end -- 2823
+			end -- 2823
+			local flow = __TS__New(CodingAgentFlow, shared.role) -- 2825
+			__TS__Await(flow:run(shared)) -- 2826
+			if shared.stopToken.stopped then -- 2826
+				Tools.setTaskStatus(shared.taskId, "STOPPED") -- 2828
 				____hasReturned = true -- 2829
-				____returnValue = finalizeAgentFailure(shared, shared.response and shared.response ~= "" and shared.response or shared.error) -- 2829
+				____returnValue = emitAgentTaskFinishEvent( -- 2829
+					shared, -- 2829
+					false, -- 2829
+					getCancelledReason(shared) -- 2829
+				) -- 2829
 				return -- 2829
 			end -- 2829
-			if shared.workflow.waitingQuestionnaireId ~= nil then -- 2829
-				Tools.setTaskStatus(shared.taskId, "WAITING_USER") -- 2833
-				emitAgentEvent(shared, { -- 2834
-					type = "task_waiting_for_user", -- 2835
-					sessionId = shared.sessionId, -- 2836
-					taskId = shared.taskId, -- 2837
-					step = shared.step, -- 2838
-					questionnaireId = shared.workflow.waitingQuestionnaireId -- 2839
-				}) -- 2839
-				____hasReturned = true -- 2841
-				____returnValue = { -- 2841
-					success = true, -- 2842
-					taskId = shared.taskId, -- 2843
-					message = shared.useChineseResponse and "等待用户填写调查问卷。" or "Waiting for questionnaire feedback.", -- 2844
-					steps = shared.step, -- 2845
-					waitingForUser = true, -- 2846
-					questionnaireId = shared.workflow.waitingQuestionnaireId -- 2847
-				} -- 2847
-				return -- 2841
-			end -- 2841
-			local ____isFinalDecisionTurn_result_112 = isFinalDecisionTurn(shared) -- 2850
-			if ____isFinalDecisionTurn_result_112 then -- 2850
-				local ____opt_110 = shared.completion -- 2850
-				____isFinalDecisionTurn_result_112 = (____opt_110 and ____opt_110.outcome) == "partial" -- 2850
-			end -- 2850
-			if ____isFinalDecisionTurn_result_112 then -- 2850
-				Tools.setTaskStatus(shared.taskId, "FAILED") -- 2851
-				____hasReturned = true -- 2852
-				____returnValue = emitAgentTaskFinishEvent(shared, false, shared.response or (shared.useChineseResponse and "本轮达到处理上限，工作尚未完成。" or "This task reached its processing limit with work remaining.")) -- 2852
-				return -- 2852
-			end -- 2852
-			refreshSessionContextEstimate(shared, "after_response") -- 2855
-			Tools.setTaskStatus(shared.taskId, "DONE") -- 2856
-			____hasReturned = true -- 2857
-			____returnValue = emitAgentTaskFinishEvent(shared, true, shared.response or (shared.useChineseResponse and "任务完成。" or "Task completed.")) -- 2857
-			return -- 2857
-		end) -- 2857
-		____try = ____try.catch( -- 2857
-			____try, -- 2857
-			function(____, e) -- 2857
-				return __TS__AsyncAwaiter(function() -- 2857
-					____hasReturned = true -- 2860
-					____returnValue = finalizeAgentFailure( -- 2860
-						shared, -- 2860
-						tostring(e) -- 2860
-					) -- 2860
-					return -- 2860
-				end) -- 2860
-			end -- 2860
-		) -- 2860
-		__TS__Await(____try) -- 2768
-		if ____hasReturned then -- 2768
-			return ____awaiter_resolve(nil, ____returnValue) -- 2768
-		end -- 2768
-	end) -- 2768
-end -- 2655
-function ____exports.runCodingAgent(options, callback) -- 2864
-	local ____self_113 = runCodingAgentAsync(options) -- 2864
-	____self_113["then"]( -- 2864
-		____self_113, -- 2864
-		function(____, result) return callback(result) end, -- 2866
-		function(____, errorValue) return callback({ -- 2867
-			success = false, -- 2868
-			taskId = options.taskId, -- 2869
-			message = "coding agent failed before finalization: " .. tostring(errorValue) -- 2870
-		}) end -- 2870
-	) -- 2870
-end -- 2864
-return ____exports -- 2864
+			if shared.error then -- 2829
+				____hasReturned = true -- 2832
+				____returnValue = finalizeAgentFailure(shared, shared.response and shared.response ~= "" and shared.response or shared.error) -- 2832
+				return -- 2832
+			end -- 2832
+			if shared.workflow.waitingQuestionnaireId ~= nil then -- 2832
+				Tools.setTaskStatus(shared.taskId, "WAITING_USER") -- 2836
+				emitAgentEvent(shared, { -- 2837
+					type = "task_waiting_for_user", -- 2838
+					sessionId = shared.sessionId, -- 2839
+					taskId = shared.taskId, -- 2840
+					step = shared.step, -- 2841
+					questionnaireId = shared.workflow.waitingQuestionnaireId -- 2842
+				}) -- 2842
+				____hasReturned = true -- 2844
+				____returnValue = { -- 2844
+					success = true, -- 2845
+					taskId = shared.taskId, -- 2846
+					message = shared.useChineseResponse and "等待用户填写调查问卷。" or "Waiting for questionnaire feedback.", -- 2847
+					steps = shared.step, -- 2848
+					waitingForUser = true, -- 2849
+					questionnaireId = shared.workflow.waitingQuestionnaireId -- 2850
+				} -- 2850
+				return -- 2844
+			end -- 2844
+			local ____isFinalDecisionTurn_result_112 = isFinalDecisionTurn(shared) -- 2853
+			if ____isFinalDecisionTurn_result_112 then -- 2853
+				local ____opt_110 = shared.completion -- 2853
+				____isFinalDecisionTurn_result_112 = (____opt_110 and ____opt_110.outcome) == "partial" -- 2853
+			end -- 2853
+			if ____isFinalDecisionTurn_result_112 then -- 2853
+				Tools.setTaskStatus(shared.taskId, "FAILED") -- 2854
+				____hasReturned = true -- 2855
+				____returnValue = emitAgentTaskFinishEvent(shared, false, shared.response or (shared.useChineseResponse and "本轮达到处理上限，工作尚未完成。" or "This task reached its processing limit with work remaining.")) -- 2855
+				return -- 2855
+			end -- 2855
+			refreshSessionContextEstimate(shared, "after_response") -- 2858
+			Tools.setTaskStatus(shared.taskId, "DONE") -- 2859
+			____hasReturned = true -- 2860
+			____returnValue = emitAgentTaskFinishEvent(shared, true, shared.response or (shared.useChineseResponse and "任务完成。" or "Task completed.")) -- 2860
+			return -- 2860
+		end) -- 2860
+		____try = ____try.catch( -- 2860
+			____try, -- 2860
+			function(____, e) -- 2860
+				return __TS__AsyncAwaiter(function() -- 2860
+					____hasReturned = true -- 2863
+					____returnValue = finalizeAgentFailure( -- 2863
+						shared, -- 2863
+						tostring(e) -- 2863
+					) -- 2863
+					return -- 2863
+				end) -- 2863
+			end -- 2863
+		) -- 2863
+		__TS__Await(____try) -- 2771
+		if ____hasReturned then -- 2771
+			return ____awaiter_resolve(nil, ____returnValue) -- 2771
+		end -- 2771
+	end) -- 2771
+end -- 2658
+function ____exports.runCodingAgent(options, callback) -- 2867
+	local ____self_113 = runCodingAgentAsync(options) -- 2867
+	____self_113["then"]( -- 2867
+		____self_113, -- 2867
+		function(____, result) return callback(result) end, -- 2869
+		function(____, errorValue) return callback({ -- 2870
+			success = false, -- 2871
+			taskId = options.taskId, -- 2872
+			message = "coding agent failed before finalization: " .. tostring(errorValue) -- 2873
+		}) end -- 2873
+	) -- 2873
+end -- 2867
+return ____exports -- 2867

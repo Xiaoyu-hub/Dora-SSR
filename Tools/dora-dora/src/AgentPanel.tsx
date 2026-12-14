@@ -11,6 +11,8 @@ import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
+import Select from '@mui/material/Select';
+import MenuItem from '@mui/material/MenuItem';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import * as Service from './Service';
@@ -55,6 +57,7 @@ interface AgentPanelProps {
 	active?: boolean;
 	compact?: boolean;
 	sessionId: number;
+	onMainSessionChange?: (sessionId: number) => void;
 	projectRoot: string;
 	title: string;
 	height: number;
@@ -102,7 +105,18 @@ export default function AgentPanel(props: AgentPanelProps) {
 	const [hydratingSessionId, setHydratingSessionId] = useState<number | null>(
 		initialSnapshot ? null : sessionId
 	);
-	const [prompt, setPrompt] = useState("");
+	const draftKey = React.useCallback((id: number) => `dora.agent.draft:${projectRoot}:${id}`, [projectRoot]);
+	const readDraft = React.useCallback((id: number) => {
+		try { return window.localStorage.getItem(draftKey(id)) ?? ""; } catch { return ""; }
+	}, [draftKey]);
+	const [prompt, updatePrompt] = useState(() => readDraft(sessionId));
+	const selectedSessionIdRef = React.useRef(sessionId);
+	const setPrompt = React.useCallback((value: string) => {
+		updatePrompt(value);
+		try { window.localStorage.setItem(draftKey(selectedSessionIdRef.current), value); } catch { /* Storage may be unavailable. */ }
+	}, [draftKey]);
+	const [mainSessions, setMainSessions] = useState<Service.AgentSession[]>([]);
+	const [creatingSession, setCreatingSession] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [changingWorkMode, setChangingWorkMode] = useState(false);
 	const [stoppingTaskId, setStoppingTaskId] = useState<number | null>(null);
@@ -158,10 +172,20 @@ export default function AgentPanel(props: AgentPanelProps) {
 	const stableOnOpenFile = onOpenFile ? handleOpenFile : undefined;
 
 	const selectSession = React.useCallback((nextSessionId: number) => {
+		selectedSessionIdRef.current = nextSessionId;
 		setSelectedSessionId(nextSessionId);
+		updatePrompt(readDraft(nextSessionId));
 		const snapshot = getAgentSessionSnapshot(nextSessionId);
 		if (!snapshot) {
 			setHydratingSessionId(nextSessionId);
+			setSession(null);
+			setMessageCollection(createMessageCollection([]));
+			setStepCollection(createStepCollection([]));
+			setCheckpointCollection(createCheckpointCollection([]));
+			setPendingQuestionnaire(null);
+			setSpawnInfo(null);
+			setHasActivePlan(false);
+			setWorkMode("code");
 			return;
 		}
 		setHydratingSessionId(null);
@@ -174,7 +198,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 		setPendingQuestionnaire(snapshot.pendingQuestionnaire);
 		setWorkMode(snapshot.workMode);
 		setHasActivePlan(snapshot.hasActivePlan);
-	}, []);
+	}, [readDraft]);
 
 	useEffect(() => {
 		if (session?.id !== selectedSessionId) return;
@@ -346,6 +370,31 @@ export default function AgentPanel(props: AgentPanelProps) {
 		}
 	}, [addAlert, resettingLocalSession, selectedSessionId, session?.currentTaskStatus]);
 
+	useEffect(() => {
+		if (!active) return;
+		let cancelled = false;
+		void Service.agentSessionList({projectRoot}).then(result => {
+			if (!cancelled && result.success) setMainSessions(normalizeList<Service.AgentSession>(result.sessions));
+		}).catch(error => addAlert?.(String(error), "error"));
+		return () => { cancelled = true; };
+	}, [active, projectRoot, sessionId, addAlert]);
+
+	const selectMainSession = (id: number) => {
+		if (props.onMainSessionChange) props.onMainSessionChange(id);
+		else selectSession(id);
+	};
+	const createMainSession = async () => {
+		if (creatingSession) return;
+		setCreatingSession(true);
+		try {
+			const result = await Service.agentSessionCreate({projectRoot, title, newSession: true});
+			if (!result.success) { addAlert?.(result.message, "error"); return; }
+			setMainSessions(previous => [...previous, result.session]);
+			selectMainSession(result.session.id);
+		} catch (error) { addAlert?.(String(error), "error"); }
+		finally { setCreatingSession(false); }
+	};
+
 	const scrollToBottom = React.useCallback((behavior: ScrollBehavior = "auto") => {
 		const container = scrollRef.current;
 		if (!container) return;
@@ -383,6 +432,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 		const patchRevision = sessionPatchRevisionRef.current;
 		if (statusOnly) {
 			const res = await Service.agentTaskStatus({ sessionId: targetSessionId });
+			if (selectedSessionIdRef.current !== targetSessionId) return;
 			if (ignoreIfPatched && sessionPatchRevisionRef.current !== patchRevision) return;
 			if (res.success) {
 				setSession(res.session);
@@ -405,6 +455,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 			return;
 		}
 		const res = await Service.agentSessionGet({ sessionId: targetSessionId });
+		if (selectedSessionIdRef.current !== targetSessionId) return;
 		if (ignoreIfPatched && sessionPatchRevisionRef.current !== patchRevision) return;
 		if (res.success) {
 			setSession(res.session);
@@ -1285,6 +1336,15 @@ export default function AgentPanel(props: AgentPanelProps) {
 			data-agent-compact={compact ? "true" : "false"}
 			sx={{ display: "flex", flexDirection: "column", height, position: "relative", backgroundColor: Color.Background }}
 		>
+			<Stack direction="row" spacing={1} sx={{px: 2, py: 1, flexShrink: 0, borderBottom: `1px solid ${Color.Line}`}}>
+				<Select size="small" value={mainSessions.some(item => item.id === sessionId) ? sessionId : ""}
+					displayEmpty inputProps={{'aria-label': t("agent.selectSession")}}
+					onChange={event => selectMainSession(Number(event.target.value))} sx={{flex: 1, minWidth: 0}}>
+					{mainSessions.length === 0 ? <MenuItem value="">{title}</MenuItem> : mainSessions.map(item =>
+						<MenuItem key={item.id} value={item.id}>{item.title} · #{item.id} · {t(`agent.taskStatus.${(item.currentTaskStatus ?? item.status).toLowerCase()}`)}</MenuItem>)}
+				</Select>
+				<Button size="small" onClick={() => void createMainSession()} disabled={creatingSession}>{t("agent.newMainSession")}</Button>
+			</Stack>
 			{showHeader ? (
 				<Box sx={{ px: 1, py: 1, borderBottom: `0.5px solid ${Color.Line}`, backgroundColor: Color.BackgroundDark }}>
 					<Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between">
@@ -1672,9 +1732,10 @@ export default function AgentPanel(props: AgentPanelProps) {
 				/>
 			) : <>
 				<AgentComposer
+					key={selectedSessionId}
 					compact={compact}
 					prompt={prompt}
-					loading={loading || changingWorkMode || continueLoadingTaskId !== null || finishHandoffLoadingTaskId !== null || stoppingTaskId !== null}
+					loading={isSessionHydrating || loading || changingWorkMode || continueLoadingTaskId !== null || finishHandoffLoadingTaskId !== null || stoppingTaskId !== null}
 						running={session?.currentTaskStatus === "RUNNING"}
 						stopping={stoppingTaskId !== null}
 						canStop={session?.currentTaskStatus === "RUNNING" && session?.currentTaskFinalizing !== true && stoppingTaskId === null}

@@ -6136,6 +6136,7 @@ export default function PersistentDrawerLeft() {
 									displayPath={getWorkspaceDisplayPath(file.key)}
 									isWorkspaceRoot={file.key === writablePath}
 									agentSessionId={file.agentSessionId}
+									onAgentSessionChange={sessionId => setFiles(previous => previous.map(item => item.key === file.key ? {...item, agentSessionId: sessionId} : item))}
 									agentInitialPrompt={file.agentInitialPrompt}
 									view={file.workspaceView ?? "agent"}
 									addAlert={addAlert}

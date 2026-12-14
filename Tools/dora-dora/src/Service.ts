@@ -1969,7 +1969,7 @@ export const cleanupAgentStorage = () =>
 
 export const agentStorageUsage = () => post<{success: true; usage: AgentStorageUsage} | {success: false; message: string}>("/agent/storage/usage");
 
-export const agentSessionCreate = (req: { projectRoot: string; title?: string; }) => {
+export const agentSessionCreate = (req: { projectRoot: string; title?: string; newSession?: boolean; }) => {
 	return post<{
 		success: true;
 		session: AgentSession;
@@ -1978,6 +1978,9 @@ export const agentSessionCreate = (req: { projectRoot: string; title?: string; }
 		message: string;
 	}>("/agent/session/create", req);
 };
+
+export const agentSessionList = (req: {projectRoot: string}) =>
+	post<{success: true; sessions: AgentSession[]} | {success: false; message: string}>("/agent/session/list", req);
 
 export const agentSessionCreateSub = (req: { parentSessionId: number; title?: string; }) => {
 	return post<{

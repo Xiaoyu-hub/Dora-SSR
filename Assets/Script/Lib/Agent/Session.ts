@@ -844,8 +844,9 @@ function rowToStep(row: unknown[]): AgentSessionStepItem {
 	};
 }
 
-function getQuestionnairePath(projectRoot: string): string {
-	return Path(projectRoot, QUESTIONNAIRE_DIR, PENDING_QUESTIONNAIRE_FILE);
+function getQuestionnairePath(session: AgentSessionItem): string {
+	const dir = session.memoryScope === "main" ? QUESTIONNAIRE_DIR : `.agent/${session.memoryScope}/questionnaire`;
+	return Path(session.projectRoot, dir, PENDING_QUESTIONNAIRE_FILE);
 }
 
 function decodeQuestionnaireFile(text: string): AgentQuestionnaireItem | undefined {
@@ -866,7 +867,7 @@ function decodeQuestionnaireFile(text: string): AgentQuestionnaireItem | undefin
 function getPendingQuestionnaire(sessionId: number): AgentQuestionnaireItem | undefined {
 	const session = getSessionItem(sessionId);
 	if (!session || session.kind !== "main") return undefined;
-	const path = getQuestionnairePath(session.projectRoot);
+	const path = getQuestionnairePath(session);
 	if (!Content.exist(path)) return undefined;
 	const questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content.load(path) as string));
 	return questionnaire?.sessionId === sessionId ? questionnaire : undefined;
@@ -895,10 +896,10 @@ function restorePendingQuestionnaireState(session: AgentSessionItem): { session:
 	return { session, questionnaire };
 }
 
-function savePendingQuestionnaire(projectRoot: string, questionnaire: AgentQuestionnaireItem): boolean {
-	const dir = Path(projectRoot, QUESTIONNAIRE_DIR);
+function savePendingQuestionnaire(session: AgentSessionItem, questionnaire: AgentQuestionnaireItem): boolean {
+	const dir = Path.getPath(getQuestionnairePath(session));
 	if (!Content.exist(dir) && !Content.mkdir(dir)) return false;
-	const path = getQuestionnairePath(projectRoot);
+	const path = getQuestionnairePath(session);
 	const tempPath = `${path}.tmp`;
 	const backupPath = `${path}.bak`;
 	Content.remove(tempPath);
@@ -922,7 +923,7 @@ function savePendingQuestionnaire(projectRoot: string, questionnaire: AgentQuest
 }
 
 function removePendingQuestionnaire(session: AgentSessionItem): boolean {
-	const path = getQuestionnairePath(session.projectRoot);
+	const path = getQuestionnairePath(session);
 	if (!Content.exist(path)) return true;
 	const questionnaire = decodeQuestionnaireFile(sanitizeUTF8(Content.load(path) as string));
 	if (questionnaire && questionnaire.sessionId !== session.id) return false;
@@ -939,8 +940,8 @@ async function publishQuestionnaire(request: {
 }): Promise<{ success: true; questionnaireId: number } | { success: false; message: string }> {
 	const session = getSessionItem(request.sessionId);
 	if (!session || session.kind !== "main") return { success: false, message: "main session not found" };
-	const pendingPath = getQuestionnairePath(session.projectRoot);
-	if (Content.exist(pendingPath)) return { success: false, message: "project already has a pending questionnaire" };
+	const pendingPath = getQuestionnairePath(session);
+	if (Content.exist(pendingPath)) return { success: false, message: "session already has a pending questionnaire" };
 	const questionnaire: AgentQuestionnaireItem = {
 		id: request.taskId,
 		sessionId: request.sessionId,
@@ -950,7 +951,7 @@ async function publishQuestionnaire(request: {
 		schema: request.schema,
 		createdAt: now(),
 	};
-	if (!savePendingQuestionnaire(session.projectRoot, questionnaire)) {
+	if (!savePendingQuestionnaire(session, questionnaire)) {
 		return { success: false, message: "failed to publish questionnaire file" };
 	}
 	return { success: true, questionnaireId: questionnaire.id };
@@ -2243,8 +2244,8 @@ function applyEvent(sessionId: number, event: AgentRuntimeEvent) {
 				session: startedSession,
 				metrics,
 				hasActivePlan: startedSession !== undefined
-					&& Content.exist(Path(startedSession.projectRoot, AgentRuntimePolicy.AGENT_PLAN_FILE))
-					&& Content.exist(Path(startedSession.projectRoot, AgentRuntimePolicy.AGENT_PROGRESS_FILE)),
+					&& Content.exist(Path(startedSession.projectRoot, AgentRuntimePolicy.getAgentPlanFile(startedSession.memoryScope)))
+					&& Content.exist(Path(startedSession.projectRoot, AgentRuntimePolicy.getAgentProgressFile(startedSession.memoryScope))),
 			});
 			break;
 		case "decision_made":
@@ -2420,7 +2421,8 @@ function applyEvent(sessionId: number, event: AgentRuntimeEvent) {
 	}
 }
 
-export function createSession(projectRoot: string, title = "") {
+/** Opening restores the latest session; only an explicit new request creates another main. */
+export function createSession(projectRoot: string, title = "", newSession = false) {
 	const storage = requireAgentStorage();
 	if (!storage.success) return storage;
 	if (!isValidProjectRoot(projectRoot)) {
@@ -2434,7 +2436,7 @@ export function createSession(projectRoot: string, title = "") {
 		LIMIT 1`,
 		[projectRoot],
 	);
-	if (row) {
+	if (row && !newSession) {
 		return { success: true as const, session: restorePendingQuestionnaireState(rowToSession(row)).session };
 	}
 	const t = now();
@@ -2444,12 +2446,28 @@ export function createSession(projectRoot: string, title = "") {
 		[projectRoot, title !== "" ? title : Path.getFilename(projectRoot), t, t],
 	);
 	const sessionId = getLastInsertRowId();
-	DB.exec(`UPDATE ${TABLE_SESSION} SET root_session_id = ? WHERE id = ?`, [sessionId, sessionId]);
+	// The first ordinary open retains the historical .agent/main memory. Explicit
+	// new sessions never inherit it, including when they are the project's first.
+	const memoryScope = newSession ? `sessions/${sessionId}` : "main";
+	DB.exec(`UPDATE ${TABLE_SESSION} SET root_session_id = ?, memory_scope = ? WHERE id = ?`, [sessionId, memoryScope, sessionId]);
+	new DualLayerStorage(projectRoot, memoryScope);
 	const session = getSessionItem(sessionId);
 	if (!session) {
 		return { success: false as const, message: "failed to create session" };
 	}
 	return { success: true as const, session };
+}
+
+export function listSessions(projectRoot: string) {
+	const storage = requireAgentStorage();
+	if (!storage.success) return storage;
+	if (!isValidProjectRoot(projectRoot)) return { success: false as const, message: "invalid projectRoot" };
+	const sessions = (queryRows(
+		`SELECT ${SESSION_SELECT_COLUMNS} FROM ${TABLE_SESSION}
+		WHERE project_root = ? AND kind = 'main' ORDER BY updated_at DESC, id DESC`,
+		[projectRoot],
+	) ?? []).map(row => restorePendingQuestionnaireState(rowToSession(row)).session);
+	return { success: true as const, sessions };
 }
 
 export function createSubSession(parentSessionId: number, title = "") {
@@ -2666,8 +2684,8 @@ export function getSession(sessionId: number, view?: { recentRounds: number; cur
 		steps: steps.map(row => rowToStep(row)),
 		checkpoints: listCurrentTaskCheckpoints(sessionId),
 		pendingQuestionnaire: restored.questionnaire,
-		hasActivePlan: Content.exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.AGENT_PLAN_FILE))
-			&& Content.exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.AGENT_PROGRESS_FILE)),
+		hasActivePlan: Content.exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.getAgentPlanFile(normalizedSession.memoryScope)))
+			&& Content.exist(Path(normalizedSession.projectRoot, AgentRuntimePolicy.getAgentProgressFile(normalizedSession.memoryScope))),
 	};
 }
 
@@ -3375,7 +3393,7 @@ function buildQuestionnaireAnswerResult(
 		answers,
 		responses,
 		displayText: buildQuestionnaireFeedbackDisplay(questionnaire, answers),
-		guidance: "These questionnaire answers were submitted by the user and are authoritative. Incorporate them into .agent/plan/PLAN.md and .agent/plan/PROGRESS.md before finish; use ask_user again only if a material product decision remains unresolved.",
+		guidance: `These questionnaire answers were submitted by the user and are authoritative. Incorporate them into ${AgentRuntimePolicy.getAgentPlanFile(getSessionItem(questionnaire.sessionId)?.memoryScope)} and ${AgentRuntimePolicy.getAgentProgressFile(getSessionItem(questionnaire.sessionId)?.memoryScope)} before finish; use ask_user again only if a material product decision remains unresolved.`,
 	};
 }
 
@@ -3492,7 +3510,7 @@ export function cancelQuestionnaire(sessionId: number, questionnaireId: number, 
 	if (!removePendingQuestionnaire(session)) return { success: false, message: "failed to consume questionnaire file" };
 	const replaced = replaceQuestionnaireToolResult(session, questionnaire, [], "dismissed");
 	if (!replaced.success) {
-		savePendingQuestionnaire(session.projectRoot, questionnaire);
+		savePendingQuestionnaire(session, questionnaire);
 		return replaced;
 	}
 	const t = now();
@@ -3508,7 +3526,7 @@ export function cancelQuestionnaire(sessionId: number, questionnaireId: number, 
 		llmConfig: llmConfigRes.config,
 	});
 	if (!result.success) {
-		savePendingQuestionnaire(session.projectRoot, questionnaire);
+		savePendingQuestionnaire(session, questionnaire);
 		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER");
 		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER");
 		emitAgentSessionPatch(session.id, {
@@ -3539,7 +3557,7 @@ export function respondQuestionnaire(sessionId: number, questionnaireId: number,
 	if (!removePendingQuestionnaire(session)) return { success: false, message: "failed to consume questionnaire file" };
 	const replaced = replaceQuestionnaireToolResult(session, questionnaire, validated.answers, "answered");
 	if (!replaced.success) {
-		savePendingQuestionnaire(session.projectRoot, questionnaire);
+		savePendingQuestionnaire(session, questionnaire);
 		return replaced;
 	}
 	DB.exec(`UPDATE ${TABLE_SESSION} SET work_mode = 'plan', updated_at = ? WHERE id = ?`, [t, sessionId]);
@@ -3554,7 +3572,7 @@ export function respondQuestionnaire(sessionId: number, questionnaireId: number,
 		llmConfig: llmConfigRes.config,
 	});
 	if (!result.success) {
-		savePendingQuestionnaire(session.projectRoot, questionnaire);
+		savePendingQuestionnaire(session, questionnaire);
 		Tools.setTaskStatus(questionnaire.taskId, "WAITING_USER");
 		setSessionState(session.id, "WAITING_USER", questionnaire.taskId, "WAITING_USER");
 		emitAgentSessionPatch(session.id, {
