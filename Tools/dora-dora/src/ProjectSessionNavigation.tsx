@@ -1,3 +1,4 @@
+import {createMainSession} from './WorkspaceSessions';
 import React from "react";
 import {Box, Button, List, ListItemButton, Typography} from "@mui/material";
 import {useTranslation} from "react-i18next";
@@ -81,7 +82,7 @@ export default function ProjectSessionNavigation(props: ProjectSessionNavigation
 		if (creating) return;
 		setCreating(project.projectRoot);
 		try {
-			const result = await Service.agentSessionCreate({projectRoot: project.projectRoot, title: project.title, newSession: true});
+			const result = await createMainSession(project.projectRoot, project.title);
 			if (!result.success) throw new Error(result.message);
 			onOpen(project.projectRoot, result.session.id);
 			setRevision(value => value + 1);

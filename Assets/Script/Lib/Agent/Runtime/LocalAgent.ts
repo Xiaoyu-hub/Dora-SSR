@@ -529,6 +529,7 @@ export function run(
 	prompt: string,
 	onEvent: (event: LocalAgentEvent) => void,
 	onDone: (result: LocalAgentRunResult) => void,
+	historyReference = "",
 ): LocalAgentRunControl {
 	let stopRequested = false;
 	let handle: number | undefined;
@@ -562,11 +563,23 @@ export function run(
 		let resumeId = external.resumeId;
 		let retriedMissingSession = false;
 		while (true) {
+   // A valid destination resume already owns this context. Fresh/recovery attempts
+   // replay the destination snapshot; a failed spawn never consumes the reference.
+   const turnPrompt = !resumeId && historyReference !== ""
+    ? `${historyReference}\n\nCurrent user instruction:\n${prompt}` : prompt;
 			const commandPrompt = doraCommand.shim
-				? `Dora CLI is available in this Agent environment as \`dora cli\`.\n\n${prompt}`
-				: `For this turn, invoke Dora CLI only with this exact prefix (do not use a bare dora command):\n${doraCommand.command}\n\n${prompt}`;
+				? `Dora CLI is available in this Agent environment as \`dora cli\`.\n\n${turnPrompt}`
+				: `For this turn, invoke Dora CLI only with this exact prefix (do not use a bare dora command):\n${doraCommand.command}\n\n${turnPrompt}`;
 			const skillPrompt = `Dora project skills available: dora-engine-coding, dora-agent-command, music-generation. Read the relevant skill before using Dora engine commands or generating music.\n\n${commandPrompt}`;
 			const spec = buildSpec(config, projectRoot, skillPrompt, resumeId);
+   // Prompt transport is argv in the supported CLI protocols. Reject explicitly
+   // before the platform truncates/refuses it; never silently drop older context.
+   let commandSize = config.executable.length * 2 + 3;
+   for (const arg of spec.args) commandSize += arg.length * 2 + 3;
+   if (commandSize > (App.platform === "Windows" ? 28000 : 100000)) {
+    finish({success: false, exitCode: -1, message: "Local CLI conversation exceeds the command-line context limit. Choose an earlier fork point or shorten the instruction; no historical context was discarded."});
+    return;
+   }
 			spec.env = doraCommand.env;
 			handle = Process.spawn(spec);
 			if (handle === undefined) {
@@ -620,11 +633,11 @@ export function run(
 					Process.destroy(handle);
 					handle = undefined;
 					const failureText = protocolFailure ?? diagnostic;
-					if ((exitCode !== 0 || protocolFailure !== undefined) && external.resumeId && !retriedMissingSession && isMissingExternalSession(failureText)) {
+					if ((exitCode !== 0 || protocolFailure !== undefined) && !stopRequested && external.resumeId && !retriedMissingSession && isMissingExternalSession(failureText)) {
 						retriedMissingSession = true;
 						resumeId = undefined;
 						saveResumeId(doraSessionId, config, "");
-						onEvent({kind: "status", text: "Stored local Agent session is unavailable; retrying once with a new session"});
+						onEvent({kind: "status", text: "Stored local Agent session is unavailable; retrying once with a new session and replaying Dora conversation history"});
 						retryFresh = true;
 						break;
 					}

@@ -105,6 +105,7 @@ DoraXrtProcess* dora_xrt_process_spawn(const char* program, const char* const* a
 	config.iEnvCount = (uint32)envCount;
 	config.bInheritEnv = true;
 	config.bCreateProcessGroup = true;
+	config.bOwnProcessTree = true;
 	config.bHideWindow = true;
 	config.iReadChunkSize = 64 * 1024;
 	config.iMaxCaptureBytes = 8 * 1024 * 1024;
