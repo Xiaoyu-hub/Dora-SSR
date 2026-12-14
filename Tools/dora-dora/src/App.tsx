@@ -6117,7 +6117,7 @@ export default function PersistentDrawerLeft() {
 				<>{
 					files.map((file, index) => {
 						const active = tabIndex === index;
-						if (file.agentSessionId) {
+						if (file.agentSessionId !== undefined) {
 							return <Main
 								open
 								key={file.key}

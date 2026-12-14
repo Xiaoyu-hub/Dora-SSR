@@ -1982,6 +1982,9 @@ export const agentSessionCreate = (req: { projectRoot: string; title?: string; n
 export const agentSessionList = (req: {projectRoot: string}) =>
 	post<{success: true; sessions: AgentSession[]} | {success: false; message: string}>("/agent/session/list", req);
 
+export const agentSessionDelete = (req: {sessionId: number}) =>
+	post<{success: true; deletedSessionIds: number[]} | {success: false; message: string}>("/agent/session/delete", req);
+
 export const agentSessionCreateSub = (req: { parentSessionId: number; title?: string; }) => {
 	return post<{
 		success: true;

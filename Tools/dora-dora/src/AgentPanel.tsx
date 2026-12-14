@@ -99,7 +99,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 	const HISTORY_VISIBLE_ROUNDS = 10;
 	const CURRENT_STEPS_VISIBLE_COUNT = 80;
 	const { t } = useTranslation();
-	const { active = true, compact = false, sessionId, projectRoot, title, height, showHeader = true, initialPrompt, addAlert, onInitialPromptConsumed, onRollbackComplete, onOpenFile, onOpenLLMConfig } = props;
+	const { active = true, compact = false, sessionId, projectRoot, title, height, showHeader = true, initialPrompt, addAlert, onInitialPromptConsumed, onRollbackComplete, onOpenFile, onOpenLLMConfig, onMainSessionChange } = props;
 	const [initialSnapshot] = useState(() => getAgentSessionSnapshot(sessionId));
 	const [selectedSessionId, setSelectedSessionId] = useState(sessionId);
 	const [hydratingSessionId, setHydratingSessionId] = useState<number | null>(
@@ -117,6 +117,8 @@ export default function AgentPanel(props: AgentPanelProps) {
 	}, [draftKey]);
 	const [mainSessions, setMainSessions] = useState<Service.AgentSession[]>([]);
 	const [creatingSession, setCreatingSession] = useState(false);
+	const [deleteSessionOpen, setDeleteSessionOpen] = useState(false);
+	const [deletingSession, setDeletingSession] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [changingWorkMode, setChangingWorkMode] = useState(false);
 	const [stoppingTaskId, setStoppingTaskId] = useState<number | null>(null);
@@ -380,7 +382,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 	}, [active, projectRoot, sessionId, addAlert]);
 
 	const selectMainSession = (id: number) => {
-		if (props.onMainSessionChange) props.onMainSessionChange(id);
+		if (onMainSessionChange) onMainSessionChange(id);
 		else selectSession(id);
 	};
 	const createMainSession = async () => {
@@ -393,6 +395,23 @@ export default function AgentPanel(props: AgentPanelProps) {
 			selectMainSession(result.session.id);
 		} catch (error) { addAlert?.(String(error), "error"); }
 		finally { setCreatingSession(false); }
+	};
+	const deleteMainSession = async () => {
+		if (deletingSession) return;
+		setDeletingSession(true);
+		try {
+			const result = await Service.agentSessionDelete({sessionId});
+			if (!result.success) { addAlert?.(result.message, "error"); return; }
+			for (const id of normalizeList<number>(result.deletedSessionIds)) {
+				deleteAgentSessionSnapshot(id);
+				try { window.localStorage.removeItem(draftKey(id)); } catch { /* Storage may be unavailable. */ }
+			}
+			const remaining = mainSessions.filter(item => item.id !== sessionId);
+			setMainSessions(remaining);
+			setDeleteSessionOpen(false);
+			selectMainSession(remaining[0]?.id ?? 0);
+		} catch (error) { addAlert?.(String(error), "error"); }
+		finally { setDeletingSession(false); }
 	};
 
 	const scrollToBottom = React.useCallback((behavior: ScrollBehavior = "auto") => {
@@ -523,8 +542,15 @@ export default function AgentPanel(props: AgentPanelProps) {
 
 			if (patches.some(patch => patch.sessionDeleted)) {
 				deleteAgentSessionSnapshot(selectedSessionId);
-				selectSession(sessionId);
-				void refresh(false, sessionId);
+				try { window.localStorage.removeItem(draftKey(selectedSessionId)); } catch { /* Storage may be unavailable. */ }
+				void Service.agentSessionList({projectRoot}).then(result => {
+					if (!result.success) { addAlert?.(result.message, "error"); return; }
+					const mains = normalizeList<Service.AgentSession>(result.sessions);
+					if (mains.some(item => item.id === sessionId)) {
+						selectSession(sessionId);
+						void refresh(false, sessionId);
+					} else onMainSessionChange?.(mains[0]?.id ?? 0);
+				}).catch(error => addAlert?.(String(error), "error"));
 				return;
 			}
 
@@ -594,7 +620,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 			if (flushTimer !== null) window.clearTimeout(flushTimer);
 			queuedPatches = [];
 		};
-	}, [active, refresh, selectSession, selectedSessionId, sessionId]);
+	}, [active, refresh, selectSession, selectedSessionId, sessionId, draftKey, projectRoot, onMainSessionChange, addAlert]);
 
 	useEffect(() => {
 		setVisibleHistoryRounds(HISTORY_VISIBLE_ROUNDS);
@@ -1337,14 +1363,23 @@ export default function AgentPanel(props: AgentPanelProps) {
 			sx={{ display: "flex", flexDirection: "column", height, position: "relative", backgroundColor: Color.Background }}
 		>
 			<Stack direction="row" spacing={1} sx={{px: 2, py: 1, flexShrink: 0, borderBottom: `1px solid ${Color.Line}`}}>
-				<Select size="small" value={mainSessions.some(item => item.id === sessionId) ? sessionId : ""}
+				<Select size="small" disabled={deletingSession} value={mainSessions.some(item => item.id === sessionId) ? sessionId : ""}
 					displayEmpty inputProps={{'aria-label': t("agent.selectSession")}}
 					onChange={event => selectMainSession(Number(event.target.value))} sx={{flex: 1, minWidth: 0}}>
 					{mainSessions.length === 0 ? <MenuItem value="">{title}</MenuItem> : mainSessions.map(item =>
 						<MenuItem key={item.id} value={item.id}>{item.title} · #{item.id} · {t(`agent.taskStatus.${(item.currentTaskStatus ?? item.status).toLowerCase()}`)}</MenuItem>)}
 				</Select>
-				<Button size="small" onClick={() => void createMainSession()} disabled={creatingSession}>{t("agent.newMainSession")}</Button>
+				<Button size="small" onClick={() => void createMainSession()} disabled={creatingSession || deletingSession}>{t("agent.newMainSession")}</Button>
+				<Button size="small" color="error" onClick={() => setDeleteSessionOpen(true)} disabled={deletingSession}>{t("agent.deleteMainSession")}</Button>
 			</Stack>
+			<Dialog open={deleteSessionOpen} onClose={() => { if (!deletingSession) setDeleteSessionOpen(false); }}>
+				<DialogTitle>{t("agent.deleteMainSession")} · #{sessionId}</DialogTitle>
+				<DialogContent><DialogContentText>{t("agent.deleteMainSessionConfirm")}</DialogContentText></DialogContent>
+				<DialogActions>
+					<Button disabled={deletingSession} onClick={() => setDeleteSessionOpen(false)}>{t("agent.keepMainSession")}</Button>
+					<Button color="error" disabled={deletingSession} onClick={() => void deleteMainSession()}>{deletingSession ? <CircularProgress size={18} /> : t("agent.deleteMainSession")}</Button>
+				</DialogActions>
+			</Dialog>
 			{showHeader ? (
 				<Box sx={{ px: 1, py: 1, borderBottom: `0.5px solid ${Color.Line}`, backgroundColor: Color.BackgroundDark }}>
 					<Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between">
