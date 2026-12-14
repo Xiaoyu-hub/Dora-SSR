@@ -773,6 +773,10 @@ HttpServer\post "/agent/session/create", (req): invalidArguments ->
 	switch req when {body: {:projectRoot, :title}}
 		return AgentSession.createSession projectRoot, title, req.body.newSession == true
 
+HttpServer\post "/agent/session/fork", (req): invalidArguments ->
+	switch req when {body: {:sessionId, :messageId}}
+		return AgentSession.forkSession sessionId, messageId
+
 HttpServer\post "/agent/session/list", (req): invalidArguments ->
 	switch req when {body: {:projectRoot}}
 		return AgentSession.listSessions projectRoot

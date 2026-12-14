@@ -1006,6 +1006,21 @@ export default function AgentPanel(props: AgentPanelProps) {
 		}
 	}, [addAlert, resolveLLMConfigId, continueLoadingTaskId, loading, changingWorkMode, refresh, selectedSessionId, stopProjectRunBeforeAgent, t, workMode]);
 
+ const [forkPoint, setForkPoint] = useState<Service.AgentSessionMessage | null>(null);
+ const [forkLoading, setForkLoading] = useState(false);
+ const chooseForkPoint = React.useCallback((message: Service.AgentSessionMessage) => setForkPoint(message), []);
+ const forkConversation = async () => {
+  if (!forkPoint || forkLoading) return;
+  setForkLoading(true);
+  try {
+   const result = await Service.agentSessionFork({sessionId: selectedSessionId, messageId: forkPoint.id});
+   if (!result.success) {addAlert?.(result.message, "error"); return;}
+   setForkPoint(null);
+   if (onMainSessionChange) onMainSessionChange(result.session.id);
+   else selectSession(result.session.id);
+  } catch (error) {addAlert?.(String(error), "error");}
+  finally {setForkLoading(false);}
+ };
 	const resendPromptText = React.useCallback(async (message: Service.AgentSessionMessage, text: string) => {
 		if (text === "" || loading || changingWorkMode || continueLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING") return false;
 		setLoading(true);
@@ -1460,6 +1475,22 @@ export default function AgentPanel(props: AgentPanelProps) {
 					{tabButtons}
 				</Stack>
 			) : null}
+   <Dialog open={forkPoint !== null} onClose={() => !forkLoading && setForkPoint(null)}>
+    <DialogTitle>{t("agent.forkMessage")}</DialogTitle>
+    <DialogContent>
+     <DialogContentText>{t("agent.forkExplanation")}</DialogContentText>
+     <Typography sx={{mt: 1, whiteSpace: "pre-wrap"}}>#{forkPoint?.id}: {forkPoint?.content.slice(0, 240)}</Typography>
+    </DialogContent>
+    <DialogActions>
+     <Button disabled={forkLoading} onClick={() => setForkPoint(null)}>{t("agent.cancel")}</Button>
+     <Button disabled={forkLoading} onClick={() => void forkConversation()}>{t("agent.forkMessage")}</Button>
+    </DialogActions>
+   </Dialog>
+   {session?.fork ? <Box sx={{px: 2, py: 1, borderBottom: `1px solid ${Color.Line}`}} data-agent-fork-provenance>
+    <Typography variant="caption">{t("agent.forkProvenance", {title: session.fork.sourceTitle, session: session.fork.sourceSessionId, message: session.fork.sourceMessageId})}</Typography>
+    <Typography variant="caption" sx={{display: "block"}}>{session.fork.sourceMessagePreview}</Typography>
+    <Typography variant="caption" sx={{display: "block"}}>{t("agent.forkCurrentFiles")}</Typography>
+   </Box> : null}
 			<MacScrollbar
 				ref={scrollRef}
 				data-agent-scroll-container="true"
@@ -1599,6 +1630,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 									editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 									editDisabled={loading || continueLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING" || (session?.pendingInputs?.length??0)>0}
 									onResendPrompt={resendPromptText}
+         onFork={session?.kind === "main" ? chooseForkPoint : undefined}
 								/>
 							</Box>
 						) : null}
@@ -1609,6 +1641,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 									editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 									editDisabled={loading || continueLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING" || (session?.pendingInputs?.length??0)>0}
 									onResendPrompt={resendPromptText}
+         onFork={session?.kind === "main" ? chooseForkPoint : undefined}
 								/>
 							</Box>
 						) : null}
@@ -1673,6 +1706,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 										editableMessageId={localBackendSelected ? undefined : latestUserMessageId}
 										editDisabled={loading || continueLoadingTaskId !== null || finishHandoffLoadingTaskId !== null || session?.currentTaskStatus === "RUNNING"}
 										onResendPrompt={resendPromptText}
+         onFork={session?.kind === "main" ? chooseForkPoint : undefined}
 									/>
 								) : null}
 								{visibleSummaryMessages.length > 0 && currentTaskChangeSet && currentTaskChangeSet.filesChanged > 0 ? (

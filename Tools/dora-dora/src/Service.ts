@@ -1666,7 +1666,17 @@ export const exportGame = (path: string, format: GamePackageFormat, android?: {
 
 export interface AgentPendingInput {id:number;content:string;delivery:"queue"|"steer";held:boolean;status:string}
 export interface AgentInputSubmission {delivery?:"queue"|"steer";requestId?:string;action?:"cancel"|"edit"|"steer"|"resume"|"hold"|"release";inputId?:number}
+export interface AgentSessionForkInfo {
+ sourceSessionId: number;
+ sourceMessageId: number;
+ sourceTitle: string;
+ sourceMessageRole: "user" | "assistant";
+ sourceMessagePreview: string;
+ createdAt: number;
+ contextFormat: "visible-transcript-v1";
+}
 export interface AgentSession {
+ fork?: AgentSessionForkInfo;
  pendingInputs?:AgentPendingInput[];
 	id: number;
 	projectRoot: string;
@@ -1978,6 +1988,9 @@ export const agentSessionCreate = (req: { projectRoot: string; title?: string; n
 		message: string;
 	}>("/agent/session/create", req);
 };
+
+export const agentSessionFork = (req: {sessionId: number; messageId: number}) =>
+ post<{success: true; session: AgentSession} | {success: false; message: string}>("/agent/session/fork", req);
 
 export const agentSessionList = (req: {projectRoot: string}) =>
 	post<{success: true; sessions: AgentSession[]} | {success: false; message: string}>("/agent/session/list", req);
