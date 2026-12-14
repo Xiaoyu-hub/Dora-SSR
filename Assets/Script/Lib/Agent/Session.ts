@@ -3161,10 +3161,16 @@ function buildLocalHistoryReference(session: AgentSessionItem): string {
  const rows = queryRows(`SELECT id, session_id, task_id, role, content, display_content, created_at, updated_at
   FROM ${TABLE_MESSAGE} WHERE session_id = ? ORDER BY id ASC`, [session.id]) ?? [];
  const additional: string[] = [];
+ const matchedHistoryRows: Record<number, boolean> = {};
  for (const row of rows) {
   const message = rowToMessage(row);
-  // Fork's copied UI rows have no task ownership; their richer inclusive prefix is already in SESSION.
-  if (persisted.length > 0 && (message.taskId === undefined || safeHistory.some(item => isTaskInstruction(item) && item.taskId === message.taskId))) continue;
+  // Match copied fork rows once against their richer stored prefix. If retention
+  // removed that prefix, keep the durable visible rows rather than losing history.
+  if (message.taskId === undefined) {
+   const match = safeHistory.findIndex((item, index) => !matchedHistoryRows[index] && item.role === message.role
+    && typeof item.content === "string" && (item.content === message.content || item.content.startsWith(`${message.content}\n\nHistorical completed tool activity`)));
+   if (match >= 0) { matchedHistoryRows[match] = true; continue; }
+  } else if (safeHistory.some(item => isTaskInstruction(item) && item.taskId === message.taskId)) continue;
   additional.push(`${message.role}: ${message.content}`);
  }
  if (transcript.length === 0 && additional.length === 0) return "";

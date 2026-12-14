@@ -633,7 +633,7 @@ export function run(
 					Process.destroy(handle);
 					handle = undefined;
 					const failureText = protocolFailure ?? diagnostic;
-					if ((exitCode !== 0 || protocolFailure !== undefined) && external.resumeId && !retriedMissingSession && isMissingExternalSession(failureText)) {
+					if ((exitCode !== 0 || protocolFailure !== undefined) && !stopRequested && external.resumeId && !retriedMissingSession && isMissingExternalSession(failureText)) {
 						retriedMissingSession = true;
 						resumeId = undefined;
 						saveResumeId(doraSessionId, config, "");

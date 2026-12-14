@@ -902,7 +902,7 @@ function ____exports.run(doraSessionId, config, projectRoot, prompt, onEvent, on
 					Process:destroy(handle) -- 633
 					handle = nil -- 634
 					local failureText = protocolFailure or diagnostic -- 635
-					if (exitCode ~= 0 or protocolFailure ~= nil) and external.resumeId and not retriedMissingSession and isMissingExternalSession(failureText) then -- 635
+					if (exitCode ~= 0 or protocolFailure ~= nil) and not stopRequested and external.resumeId and not retriedMissingSession and isMissingExternalSession(failureText) then -- 635
 						retriedMissingSession = true -- 637
 						resumeId = nil -- 638
 						saveResumeId(doraSessionId, config, "") -- 639
