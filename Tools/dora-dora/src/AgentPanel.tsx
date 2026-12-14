@@ -1,4 +1,5 @@
 import {AgentReasoning, createAgentInputId, hasAgentStepCard} from '@dora-studio/agent-ui';
+import ProjectSessionSelector from './ProjectSessionSelector';
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
@@ -11,8 +12,6 @@ import DialogContentText from '@mui/material/DialogContentText';
 import DialogTitle from '@mui/material/DialogTitle';
 import IconButton from '@mui/material/IconButton';
 import Stack from '@mui/material/Stack';
-import Select from '@mui/material/Select';
-import MenuItem from '@mui/material/MenuItem';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import * as Service from './Service';
@@ -115,10 +114,6 @@ export default function AgentPanel(props: AgentPanelProps) {
 		updatePrompt(value);
 		try { window.localStorage.setItem(draftKey(selectedSessionIdRef.current), value); } catch { /* Storage may be unavailable. */ }
 	}, [draftKey]);
-	const [mainSessions, setMainSessions] = useState<Service.AgentSession[]>([]);
-	const [creatingSession, setCreatingSession] = useState(false);
-	const [deleteSessionOpen, setDeleteSessionOpen] = useState(false);
-	const [deletingSession, setDeletingSession] = useState(false);
 	const [loading, setLoading] = useState(false);
 	const [changingWorkMode, setChangingWorkMode] = useState(false);
 	const [stoppingTaskId, setStoppingTaskId] = useState<number | null>(null);
@@ -372,76 +367,7 @@ export default function AgentPanel(props: AgentPanelProps) {
 		}
 	}, [addAlert, resettingLocalSession, selectedSessionId, session?.currentTaskStatus]);
 
-	useEffect(() => {
-		if (!active) return;
-		let cancelled = false;
-		let revision = 0;
-		const refreshMainSessions = () => {
-			const requestedRevision = ++revision;
-			void Service.agentSessionList({projectRoot}).then(result => {
-				if (!cancelled && requestedRevision === revision && result.success) {
-					setMainSessions(normalizeList<Service.AgentSession>(result.sessions));
-				}
-			}).catch(error => { if (!cancelled) addAlert?.(String(error), "error"); });
-		};
-		const onPatch = (patch: Service.AgentSessionPatch) => {
-			if (patch.session?.kind === "main" && patch.session.projectRoot === projectRoot) {
-				// Keep list summaries global; conversation contents remain selected-session only.
-				revision++;
-				const updated = patch.session;
-				setMainSessions(previous => previous.some(item => item.id === updated.id)
-					? previous.map(item => item.id === updated.id ? updated : item)
-					: [...previous, updated]);
-			} else if (patch.sessionDeleted) {
-				revision++;
-				setMainSessions(previous => previous.filter(item => item.id !== patch.sessionId));
-			}
-		};
-		refreshMainSessions();
-		Service.addAgentSessionPatchListener(onPatch);
-		// Read authoritative state after missed events, reconnects or changes from another client.
-		const timer = window.setInterval(refreshMainSessions, 3000);
-		window.addEventListener("focus", refreshMainSessions);
-		return () => {
-			cancelled = true;
-			window.clearInterval(timer);
-			window.removeEventListener("focus", refreshMainSessions);
-			Service.removeAgentSessionPatchListener(onPatch);
-		};
-	}, [active, projectRoot, sessionId, addAlert]);
 
-	const selectMainSession = (id: number) => {
-		if (onMainSessionChange) onMainSessionChange(id);
-		else selectSession(id);
-	};
-	const createMainSession = async () => {
-		if (creatingSession) return;
-		setCreatingSession(true);
-		try {
-			const result = await Service.agentSessionCreate({projectRoot, title, newSession: true});
-			if (!result.success) { addAlert?.(result.message, "error"); return; }
-			setMainSessions(previous => [...previous, result.session]);
-			selectMainSession(result.session.id);
-		} catch (error) { addAlert?.(String(error), "error"); }
-		finally { setCreatingSession(false); }
-	};
-	const deleteMainSession = async () => {
-		if (deletingSession) return;
-		setDeletingSession(true);
-		try {
-			const result = await Service.agentSessionDelete({sessionId});
-			if (!result.success) { addAlert?.(result.message, "error"); return; }
-			for (const id of normalizeList<number>(result.deletedSessionIds)) {
-				deleteAgentSessionSnapshot(id);
-				try { window.localStorage.removeItem(draftKey(id)); } catch { /* Storage may be unavailable. */ }
-			}
-			const remaining = mainSessions.filter(item => item.id !== sessionId);
-			setMainSessions(remaining);
-			setDeleteSessionOpen(false);
-			selectMainSession(remaining[0]?.id ?? 0);
-		} catch (error) { addAlert?.(String(error), "error"); }
-		finally { setDeletingSession(false); }
-	};
 
 	const scrollToBottom = React.useCallback((behavior: ScrollBehavior = "auto") => {
 		const container = scrollRef.current;
@@ -1406,24 +1332,8 @@ export default function AgentPanel(props: AgentPanelProps) {
 			data-agent-compact={compact ? "true" : "false"}
 			sx={{ display: "flex", flexDirection: "column", height, position: "relative", backgroundColor: Color.Background }}
 		>
-			<Stack direction="row" spacing={1} sx={{px: 2, py: 1, flexShrink: 0, borderBottom: `1px solid ${Color.Line}`}}>
-				<Select size="small" disabled={deletingSession} value={mainSessions.some(item => item.id === sessionId) ? sessionId : ""}
-					displayEmpty inputProps={{'aria-label': t("agent.selectSession")}}
-					onChange={event => selectMainSession(Number(event.target.value))} sx={{flex: 1, minWidth: 0}}>
-					{mainSessions.length === 0 ? <MenuItem value="">{title}</MenuItem> : mainSessions.map(item =>
-						<MenuItem key={item.id} value={item.id}>{item.title} · #{item.id} · {t(`agent.taskStatus.${(item.currentTaskStatus ?? item.status).toLowerCase()}`)}</MenuItem>)}
-				</Select>
-				<Button size="small" onClick={() => void createMainSession()} disabled={creatingSession || deletingSession}>{t("agent.newMainSession")}</Button>
-				<Button size="small" color="error" onClick={() => setDeleteSessionOpen(true)} disabled={deletingSession}>{t("agent.deleteMainSession")}</Button>
-			</Stack>
-			<Dialog open={deleteSessionOpen} onClose={() => { if (!deletingSession) setDeleteSessionOpen(false); }}>
-				<DialogTitle>{t("agent.deleteMainSession")} · #{sessionId}</DialogTitle>
-				<DialogContent><DialogContentText>{t("agent.deleteMainSessionConfirm")}</DialogContentText></DialogContent>
-				<DialogActions>
-					<Button disabled={deletingSession} onClick={() => setDeleteSessionOpen(false)}>{t("agent.keepMainSession")}</Button>
-					<Button color="error" disabled={deletingSession} onClick={() => void deleteMainSession()}>{deletingSession ? <CircularProgress size={18} /> : t("agent.deleteMainSession")}</Button>
-				</DialogActions>
-			</Dialog>
+			<ProjectSessionSelector projectRoot={projectRoot} title={title} sessionId={sessionId} active={active}
+				onChange={id => props.onMainSessionChange ? props.onMainSessionChange(id) : selectSession(id)} addAlert={addAlert} />
 			{showHeader ? (
 				<Box sx={{ px: 1, py: 1, borderBottom: `0.5px solid ${Color.Line}`, backgroundColor: Color.BackgroundDark }}>
 					<Stack direction="row" spacing={0.75} alignItems="center" justifyContent="space-between">
