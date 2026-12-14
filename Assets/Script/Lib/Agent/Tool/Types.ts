@@ -189,6 +189,7 @@ export interface AgentToolWorkflowState {
 }
 
 export interface AgentToolExecutionContext {
+	memoryScope?: string;
 	visionBinding?: VisionBinding;
 	/** Bounded task/stage/change summary for a one-shot vision request. */
 	visionTaskContext?: string;

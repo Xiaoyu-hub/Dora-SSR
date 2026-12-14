@@ -12,10 +12,10 @@ function deny(code, message) -- 22
 end -- 23
 function ____exports.getAgentFileEditPlanGuardDenial(context, edit) -- 69
 	local path = AgentRuntimePolicy.normalizeAgentPath(edit.path) -- 73
-	if context.workMode == "plan" and not AgentRuntimePolicy.isAgentPlanPath(path) then -- 73
+	if context.workMode == "plan" and not AgentRuntimePolicy.isAgentPlanPath(path, context.memoryScope) then -- 73
 		return deny( -- 75
 			"PLAN_PATH_DENIED", -- 75
-			(("edit_file operation " .. tostring(edit.index + 1)) .. " in Plan mode may only write under ") .. AgentRuntimePolicy.AGENT_PLAN_DIR -- 75
+			(("edit_file operation " .. tostring(edit.index + 1)) .. " in Plan mode may only write under ") .. AgentRuntimePolicy.getAgentPlanDir(context.memoryScope) -- 75
 		) -- 75
 	end -- 75
 	return nil -- 77
@@ -64,10 +64,10 @@ local function protectedDocumentGuard(request) -- 54
 		return nil -- 56
 	end -- 56
 	local path = AgentRuntimePolicy.normalizeAgentPath(AgentRuntimePolicy.getAgentDecisionPath(request.input)) -- 57
-	if path == AgentRuntimePolicy.AGENT_PLAN_FILE or path == AgentRuntimePolicy.AGENT_PROGRESS_FILE then -- 57
+	if path == AgentRuntimePolicy.getAgentPlanFile(request.context.memoryScope) or path == AgentRuntimePolicy.getAgentProgressFile(request.context.memoryScope) then -- 57
 		return deny("PROTECTED_AGENT_DOCUMENT", path .. " is a fixed living document and cannot be deleted") -- 61
 	end -- 61
-	if AgentRuntimePolicy.isMainAgentMemoryPath(path) then -- 61
+	if AgentRuntimePolicy.isMainAgentMemoryPath(path, request.context.memoryScope) then -- 61
 		return deny("PROTECTED_AGENT_MEMORY", "Files under .agent/main are managed Agent memory and cannot be deleted with edit_file delete") -- 64
 	end -- 64
 	return nil -- 66

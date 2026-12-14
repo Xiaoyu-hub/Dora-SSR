@@ -9,6 +9,19 @@ export const AGENT_PLAN_DIR = ".agent/plan";
 export const AGENT_PLAN_FILE = ".agent/plan/PLAN.md";
 export const AGENT_PROGRESS_FILE = ".agent/plan/PROGRESS.md";
 
+/** Keep legacy documents in place; new mains own documents alongside their memory. */
+export function getAgentPlanDir(memoryScope = "main"): string {
+	return memoryScope === "main" ? AGENT_PLAN_DIR : `.agent/${memoryScope}/plan`;
+}
+
+export function getAgentPlanFile(memoryScope = "main"): string {
+	return `${getAgentPlanDir(memoryScope)}/PLAN.md`;
+}
+
+export function getAgentProgressFile(memoryScope = "main"): string {
+	return `${getAgentPlanDir(memoryScope)}/PROGRESS.md`;
+}
+
 const DEFAULT_PLAN_DOCUMENT = `# 开发方案
 
 ## 目标
@@ -76,14 +89,18 @@ export function getAgentDecisionPath(input: Record<string, unknown>): string {
 	return "";
 }
 
-export function isMainAgentMemoryPath(path: string): boolean {
+export function isMainAgentMemoryPath(path: string, memoryScope = "main"): boolean {
 	const normalized = normalizeAgentPath(path);
-	return normalized === ".agent/main" || normalized.startsWith(".agent/main/");
+	const dir = `.agent/${memoryScope}`;
+	return normalized === ".agent/main" || normalized.startsWith(".agent/main/")
+		|| normalized === dir || normalized.startsWith(`${dir}/`)
+		|| normalized === ".agent/sessions" || normalized.startsWith(".agent/sessions/");
 }
 
-export function isAgentPlanPath(path: string): boolean {
+export function isAgentPlanPath(path: string, memoryScope = "main"): boolean {
 	const normalized = normalizeAgentPath(path);
-	return normalized === AGENT_PLAN_DIR || normalized.startsWith(`${AGENT_PLAN_DIR}/`);
+	const dir = getAgentPlanDir(memoryScope);
+	return normalized === dir || normalized.startsWith(`${dir}/`);
 }
 
 export function isAgentInternalDocumentPath(path: string): boolean {
@@ -108,13 +125,14 @@ function ensureDirectory(dir: string): boolean {
 	return Content.mkdir(dir);
 }
 
-export function ensureAgentPlanDocuments(workDir: string): { success: true; created: string[] } | { success: false; message: string } {
-	const dir = Path(workDir, AGENT_PLAN_DIR);
-	if (!ensureDirectory(dir)) return { success: false, message: `failed to create ${AGENT_PLAN_DIR}` };
+export function ensureAgentPlanDocuments(workDir: string, memoryScope = "main"): { success: true; created: string[] } | { success: false; message: string } {
+	const planDir = getAgentPlanDir(memoryScope);
+	const dir = Path(workDir, planDir);
+	if (!ensureDirectory(dir)) return { success: false, message: `failed to create ${planDir}` };
 	const created: string[] = [];
 	const documents: Array<[string, string]> = [
-		[AGENT_PLAN_FILE, DEFAULT_PLAN_DOCUMENT],
-		[AGENT_PROGRESS_FILE, DEFAULT_PROGRESS_DOCUMENT],
+		[getAgentPlanFile(memoryScope), DEFAULT_PLAN_DOCUMENT],
+		[getAgentProgressFile(memoryScope), DEFAULT_PROGRESS_DOCUMENT],
 	];
 	for (let i = 0; i < documents.length; i++) {
 		const [relative, content] = documents[i];

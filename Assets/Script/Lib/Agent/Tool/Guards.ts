@@ -57,10 +57,10 @@ const protectedDocumentGuard: AgentToolGuard = request => {
 	const path = AgentRuntimePolicy.normalizeAgentPath(
 		AgentRuntimePolicy.getAgentDecisionPath(request.input)
 	);
-	if (path === AgentRuntimePolicy.AGENT_PLAN_FILE || path === AgentRuntimePolicy.AGENT_PROGRESS_FILE) {
+	if (path === AgentRuntimePolicy.getAgentPlanFile(request.context.memoryScope) || path === AgentRuntimePolicy.getAgentProgressFile(request.context.memoryScope)) {
 		return deny("PROTECTED_AGENT_DOCUMENT", `${path} is a fixed living document and cannot be deleted`);
 	}
-	if (AgentRuntimePolicy.isMainAgentMemoryPath(path)) {
+	if (AgentRuntimePolicy.isMainAgentMemoryPath(path, request.context.memoryScope)) {
 		return deny("PROTECTED_AGENT_MEMORY", "Files under .agent/main are managed Agent memory and cannot be deleted with edit_file delete");
 	}
 	return undefined;
@@ -71,8 +71,8 @@ export function getAgentFileEditPlanGuardDenial(
 	edit: AgentFileEditInput,
 ): AgentToolGuardDenial | undefined {
 	const path = AgentRuntimePolicy.normalizeAgentPath(edit.path);
-	if (context.workMode === "plan" && !AgentRuntimePolicy.isAgentPlanPath(path)) {
-		return deny("PLAN_PATH_DENIED", `edit_file operation ${edit.index + 1} in Plan mode may only write under ${AgentRuntimePolicy.AGENT_PLAN_DIR}`);
+	if (context.workMode === "plan" && !AgentRuntimePolicy.isAgentPlanPath(path, context.memoryScope)) {
+		return deny("PLAN_PATH_DENIED", `edit_file operation ${edit.index + 1} in Plan mode may only write under ${AgentRuntimePolicy.getAgentPlanDir(context.memoryScope)}`);
 	}
 	return undefined;
 }

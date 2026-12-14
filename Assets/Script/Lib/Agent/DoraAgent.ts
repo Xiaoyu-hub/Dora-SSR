@@ -1558,7 +1558,9 @@ function buildAgentSystemPrompt(shared: AgentShared): string {
 	if (skillsSection !== "") {
 		sections.push(skillsSection);
 	}
-	return sections.join("\n\n");
+	return sections.join("\n\n")
+		.split(".agent/plan").join(AgentRuntimePolicy.getAgentPlanDir(shared.memoryScope))
+		.split(".agent/main").join(`.agent/${shared.memoryScope}`);
 }
 
 function buildSkillsSection(shared: AgentShared): string {
@@ -2191,6 +2193,7 @@ function createAgentToolExecutionContext(
 		taskId: shared.taskId,
 		step: action.step,
 		workingDir: shared.workingDir,
+		memoryScope: shared.memoryScope,
 		visionBinding: shared.visionBinding,
 		visionTaskContext: contextParts.filter(item => item !== "").join("\n\n"),
 		role: shared.role,
@@ -2768,7 +2771,7 @@ async function runCodingAgentAsync(options: CodingAgentRunOptions): Promise<Codi
 	try {
 		restoreValidationState(shared);
 		if (shared.workMode === "plan") {
-			const planDocuments = AgentRuntimePolicy.ensureAgentPlanDocuments(shared.workingDir);
+			const planDocuments = AgentRuntimePolicy.ensureAgentPlanDocuments(shared.workingDir, shared.memoryScope);
 			if (!planDocuments.success) {
 				Tools.setTaskStatus(shared.taskId, "FAILED");
 				return { success: false, taskId: shared.taskId, message: planDocuments.message };

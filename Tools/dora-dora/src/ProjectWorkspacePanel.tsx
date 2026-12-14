@@ -35,6 +35,7 @@ interface ProjectWorkspacePanelProps {
 	displayPath?: string;
 	isWorkspaceRoot?: boolean;
 	agentSessionId?: number;
+	onAgentSessionChange?: (sessionId: number) => void;
 	agentInitialPrompt?: string;
 	view?: WorkspaceView;
 	addAlert?: (msg: string, type: "success" | "info" | "warning" | "error") => void;
@@ -194,6 +195,8 @@ export default function ProjectWorkspacePanel(props: ProjectWorkspacePanelProps)
 					<Box sx={{ display: currentView === "agent" ? "block" : "none", height: "100%" }}>
 						<React.Suspense fallback={<PanelFallback />}>
 							<AgentPanel
+								key={agentSessionId}
+								onMainSessionChange={props.onAgentSessionChange}
 								active={active && currentView === "agent"}
 								compact={compact}
 								sessionId={agentSessionId}

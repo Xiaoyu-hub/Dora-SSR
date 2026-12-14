@@ -771,7 +771,11 @@ HttpServer\post "/agent/storage/usage", -> AgentStorage.getStorageUsage!
 
 HttpServer\post "/agent/session/create", (req): invalidArguments ->
 	switch req when {body: {:projectRoot, :title}}
-		return AgentSession.createSession projectRoot, title
+		return AgentSession.createSession projectRoot, title, req.body.newSession == true
+
+HttpServer\post "/agent/session/list", (req): invalidArguments ->
+	switch req when {body: {:projectRoot}}
+		return AgentSession.listSessions projectRoot
 
 HttpServer\post "/agent/session/create-sub", (req): invalidArguments ->
 	switch req when {body: {:parentSessionId, :title}}
