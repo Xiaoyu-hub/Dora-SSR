@@ -26,6 +26,7 @@ import logo from './logo.svg';
 import EngineUpdate from './EngineUpdate';
 import { TransitionGroup } from 'react-transition-group';
 import * as Service from './Service';
+import { listenNativeWorkView, reportNativeWorkView, NativeWorkView } from './NativeIDERun';
 import { uploadFile } from './UploadFile';
 import { EditorDebounce } from './EditorDebounce';
 import { AppBar, DrawerHeader, Entry, Main, PlayControl, PlayControlMode, StyledStack } from './Frame';
@@ -118,7 +119,7 @@ document.addEventListener("contextmenu", (event) => {
 
 let contentModified = false;
 
-let saveEditingInfo: (remote?: boolean) => void = () => { };
+let saveEditingInfo: (remote?: boolean) => boolean = () => false;
 let editingInfoTimer: ReturnType<typeof setTimeout> | undefined;
 const scheduleEditingInfo = () => {
 	if (editingInfoTimer !== undefined) clearTimeout(editingInfoTimer);
@@ -148,8 +149,9 @@ setInterval(() => {
 
 window.onbeforeunload = (event: BeforeUnloadEvent) => {
 	if (Info.version !== undefined) {
-		saveEditingInfo();
-		if (contentModified) {
+		const snapshotSaved = saveEditingInfo();
+		const nativeClosed = (window as Window & { __doraIDEClosed?: boolean }).__doraIDEClosed === true;
+		if (contentModified && !(nativeClosed && snapshotSaved)) {
 			event.returnValue = "Please save before leaving!";
 			return "Please save before leaving!";
 		}
@@ -813,6 +815,7 @@ export default function PersistentDrawerLeft() {
 	const viewportHeightRef = useRef(winSize.height);
 	const activeLayoutFile = tabIndex !== null ? files.at(tabIndex) : undefined;
 	const editingRestored = useRef(false);
+	const [workspaceReady, setWorkspaceReady] = useState(false);
 	const [workspaceLayout, setWorkspaceLayout] = useState<"ide" | "agent">("ide");
 	const agentLayout = workspaceLayout === "agent";
 	const [agentProjectRoot, setAgentProjectRoot] = useState<string>();
@@ -1337,6 +1340,7 @@ export default function PersistentDrawerLeft() {
 				}
 				if (editingInfo && Array.isArray(editingInfo.files)) await openEditingInfoFiles(editingInfo);
 				editingRestored.current = true;
+				setWorkspaceReady(true);
 			})();
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -5232,7 +5236,7 @@ export default function PersistentDrawerLeft() {
 	}, [addAlert]);
 
 	saveEditingInfo = (remote = true) => {
-		if (!editingRestored.current || !writablePath) return;
+		if (!editingRestored.current || !writablePath) return false;
 		if (editingInfoTimer !== undefined) {clearTimeout(editingInfoTimer); editingInfoTimer = undefined;}
 		const editingInfo: Service.EditingInfo = {
 			workspaceRoot: writablePath,
@@ -5250,10 +5254,14 @@ export default function PersistentDrawerLeft() {
 				return { key, title, mdEditing, yarnTextEditing, bodyTextEditing, particleTextEditing, position, viewState, contentModified, readOnly, folder, agentSessionId, workspaceView, repositoryRoot };
 			})
 		};
-		try { window.localStorage.setItem(editingStorageKey(writablePath), JSON.stringify(editingInfo)); } catch { /* Existing unload warning still protects dirty files when storage is full. */ }
-		if (!remote) return;
+		let snapshotSaved = false;
+		try {
+			window.localStorage.setItem(editingStorageKey(writablePath), JSON.stringify(editingInfo));
+			snapshotSaved = true;
+		} catch { /* Existing unload warning still protects dirty files when storage is full. */ }
+		if (!remote) return snapshotSaved;
 		if (areEditingInfosEqual(editingInfo, lastEditingInfo)) {
-			return;
+			return snapshotSaved;
 		}
 		lastEditingInfo = editingInfo;
 		Service.editingInfo({
@@ -5261,6 +5269,7 @@ export default function PersistentDrawerLeft() {
 		}).catch(reason => {
 			console.error(`failed to save editing info, due to: ${reason}`);
 		});
+		return snapshotSaved;
 	};
 
 	useEffect(scheduleEditingInfo, [files, tabIndex, workspaceLayout, agentProjectRoot, agentFileOpen]);
@@ -5437,15 +5446,38 @@ export default function PersistentDrawerLeft() {
 		setExpandedKeys(previous => appendExpandedKey(previous, currentProjectRoot));
 	}, [agentLayout, currentProjectRoot, revealTreeNode]);
 	const agentTreeRoot = treeData[0] && workspaceSessions.project ? findTreeNode(treeData[0], workspaceSessions.project.root) : null;
-	const switchWorkspaceLayout = () => {
-		if (!agentLayout) {
-			setAgentProjectRoot(workspaceSessions.project?.root ?? writablePath);
-			setLeftDockTab("sessions");
-			setAgentFileOpen(false);
-			setAgentFilesOpen(false);
-		} else setLeftDockTab("explorer");
-		setWorkspaceLayout(agentLayout ? "ide" : "agent");
-	};
+	const workspaceLayoutRequest = useRef(0);
+	const applyWorkspaceLayout = useCallback((view: NativeWorkView) => {
+		const request = ++workspaceLayoutRequest.current;
+		if (view === workspaceLayout) return;
+		if (view === "agent") {
+			void (async () => {
+				let root = workspaceSessions.project?.root;
+				// Restored file tabs can be ready before their asynchronous project lookup.
+				if (!root && activeLayoutFile) {
+					const result = await Service.agentProjectRoot({path: activeLayoutFile.key, isDir: activeLayoutFile.folder}).catch(() => null);
+					if (result?.success && result.found) root = result.projectRoot;
+				}
+				if (request !== workspaceLayoutRequest.current) return;
+				setAgentProjectRoot(root ?? (!activeLayoutFile ? agentProjectRoot : undefined) ?? writablePath);
+				setLeftDockTab("sessions");
+				setAgentFileOpen(false);
+				setAgentFilesOpen(false);
+				setWorkspaceLayout(view);
+			})();
+		} else {
+			setLeftDockTab("explorer");
+			setWorkspaceLayout(view);
+		}
+	}, [workspaceLayout, workspaceSessions.project?.root, activeLayoutFile, agentProjectRoot]);
+	const switchWorkspaceLayout = () => applyWorkspaceLayout(agentLayout ? "ide" : "agent");
+	useEffect(() => {
+		if (!workspaceReady) return;
+		return listenNativeWorkView(applyWorkspaceLayout);
+	}, [workspaceReady, applyWorkspaceLayout]);
+	useEffect(() => {
+		if (workspaceReady) reportNativeWorkView(workspaceLayout);
+	}, [workspaceReady, workspaceLayout]);
 
 	const onGitOpenProject = useCallback((projectPath: string) => {
 		void openProjectWorkspaceTab(projectPath, "git").catch(error => addAlert(String(error), "error"));
