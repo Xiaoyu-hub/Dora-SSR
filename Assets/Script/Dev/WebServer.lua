@@ -6036,7 +6036,8 @@ HttpServer:postSchedule("/run", function(req) -- 2413
 					return { -- 2440
 						success = success, -- 2440
 						target = Path:getName(workDir), -- 2440
-						err = err -- 2440
+						err = err, -- 2440
+						runId = runId -- 2440
 					} -- 2440
 				else -- 2442
 					workDir = getProjectDirFromFile(file) -- 2442
@@ -6066,7 +6067,8 @@ HttpServer:postSchedule("/run", function(req) -- 2413
 				end -- 2458
 				return { -- 2461
 					success = success, -- 2461
-					err = err -- 2461
+					err = err, -- 2461
+					runId = runId -- 2461
 				} -- 2461
 			end -- 2414
 		end -- 2414
@@ -6260,2558 +6262,2571 @@ HttpServer:postSchedule("/agent/command", function(req) -- 2511
 		message = "invalid call" -- 2511
 	} -- 2511
 end) -- 2511
-HttpServer:postSchedule("/stop", function() -- 2538
+HttpServer:postSchedule("/stop", function(req) -- 2538
 	local Entry = require("Script.Dev.Entry") -- 2539
-	return { -- 2540
-		success = Entry.stop() -- 2540
-	} -- 2540
+	local body = req and req.body -- 2540
+	local runId -- 2541
+	if type(body) == "table" then -- 2541
+		runId = body.runId -- 2541
+	end -- 2541
+	if runId ~= nil then -- 2542
+		local status = Entry.getCurrentEntryStatus() -- 2543
+		if not (status.running and status.runId == runId) then -- 2544
+			return { -- 2544
+				success = false -- 2544
+			} -- 2544
+		end -- 2544
+	end -- 2542
+	return { -- 2545
+		success = Entry.stop() -- 2545
+	} -- 2545
 end) -- 2538
-local minifyAsync -- 2542
-minifyAsync = function(sourcePath, minifyPath) -- 2542
-	if not Content:exist(sourcePath) then -- 2543
-		return -- 2543
-	end -- 2543
-	local Entry = require("Script.Dev.Entry") -- 2544
-	local errors = { } -- 2545
-	local files = Entry.getAllFiles(sourcePath, { -- 2546
-		"lua" -- 2546
-	}, true) -- 2546
-	do -- 2547
-		local _accum_0 = { } -- 2547
-		local _len_0 = 1 -- 2547
-		for _index_0 = 1, #files do -- 2547
-			local file = files[_index_0] -- 2547
-			if file:sub(1, 1) ~= '.' then -- 2547
-				_accum_0[_len_0] = file -- 2547
-				_len_0 = _len_0 + 1 -- 2547
-			end -- 2547
-		end -- 2547
-		files = _accum_0 -- 2547
-	end -- 2547
-	local paths -- 2548
-	do -- 2548
-		local _tbl_0 = { } -- 2548
-		for _index_0 = 1, #files do -- 2548
-			local file = files[_index_0] -- 2548
-			_tbl_0[Path:getPath(file)] = true -- 2548
-		end -- 2548
-		paths = _tbl_0 -- 2548
+local minifyAsync -- 2547
+minifyAsync = function(sourcePath, minifyPath) -- 2547
+	if not Content:exist(sourcePath) then -- 2548
+		return -- 2548
 	end -- 2548
-	for path in pairs(paths) do -- 2549
-		Content:mkdir(Path(minifyPath, path)) -- 2549
-	end -- 2549
-	local _ <close> = setmetatable({ }, { -- 2550
-		__close = function() -- 2550
-			package.loaded["luaminify.FormatMini"] = nil -- 2551
-			package.loaded["luaminify.ParseLua"] = nil -- 2552
-			package.loaded["luaminify.Scope"] = nil -- 2553
-			package.loaded["luaminify.Util"] = nil -- 2554
-		end -- 2550
-	}) -- 2550
-	local FormatMini -- 2555
-	do -- 2555
-		local _obj_0 = require("luaminify") -- 2555
-		FormatMini = _obj_0.FormatMini -- 2555
-	end -- 2555
-	local fileCount = #files -- 2556
-	local count = 0 -- 2557
-	for _index_0 = 1, #files do -- 2558
-		local file = files[_index_0] -- 2558
-		thread(function() -- 2559
-			local _ <close> = setmetatable({ }, { -- 2560
-				__close = function() -- 2560
-					count = count + 1 -- 2560
-				end -- 2560
-			}) -- 2560
-			local input = Path(sourcePath, file) -- 2561
-			local output = Path(minifyPath, Path:replaceExt(file, "lua")) -- 2562
-			if Content:exist(input) then -- 2563
-				local sourceCodes = Content:loadAsync(input) -- 2564
-				local res, err = FormatMini(sourceCodes) -- 2565
-				if res then -- 2566
-					Content:saveAsync(output, res) -- 2567
-					return print("Minify " .. tostring(file)) -- 2568
-				else -- 2570
-					errors[#errors + 1] = "Minify errors in " .. tostring(file) .. ".\n" .. tostring(err) -- 2570
-				end -- 2566
-			else -- 2572
-				errors[#errors + 1] = "Minify errors in " .. tostring(file) .. ".\nTarget file is not exist!" -- 2572
-			end -- 2563
-		end) -- 2559
-		sleep() -- 2573
-	end -- 2558
-	wait(function() -- 2574
-		return count == fileCount -- 2574
-	end) -- 2574
-	if #errors > 0 then -- 2575
-		print(table.concat(errors, '\n')) -- 2576
-	end -- 2575
-	print("Obfuscation done.") -- 2577
-	return files -- 2578
-end -- 2542
-local zipping = false -- 2580
-HttpServer:postSchedule("/zip", function(req) -- 2581
-	do -- 2582
-		local _type_0 = type(req) -- 2582
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2582
-		if _tab_0 then -- 2582
-			local path -- 2582
-			do -- 2582
-				local _obj_0 = req.body -- 2582
-				local _type_1 = type(_obj_0) -- 2582
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2582
-					path = _obj_0.path -- 2582
-				end -- 2582
-			end -- 2582
-			local zipFile -- 2582
-			do -- 2582
-				local _obj_0 = req.body -- 2582
-				local _type_1 = type(_obj_0) -- 2582
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2582
-					zipFile = _obj_0.zipFile -- 2582
-				end -- 2582
-			end -- 2582
-			local obfuscated -- 2582
-			do -- 2582
-				local _obj_0 = req.body -- 2582
-				local _type_1 = type(_obj_0) -- 2582
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2582
-					obfuscated = _obj_0.obfuscated -- 2582
-				end -- 2582
-			end -- 2582
-			if path ~= nil and zipFile ~= nil and obfuscated ~= nil then -- 2582
-				if zipping then -- 2583
-					goto failed -- 2583
-				end -- 2583
-				zipping = true -- 2584
-				local _ <close> = setmetatable({ }, { -- 2585
-					__close = function() -- 2585
-						zipping = false -- 2585
-					end -- 2585
-				}) -- 2585
-				if not Content:exist(path) then -- 2586
-					goto failed -- 2586
-				end -- 2586
-				Content:mkdir(Path:getPath(zipFile)) -- 2587
-				if obfuscated then -- 2588
-					local scriptPath = Path(Content.writablePath, ".download", ".script") -- 2589
-					local obfuscatedPath = Path(Content.writablePath, ".download", ".obfuscated") -- 2590
-					local tempPath = Path(Content.writablePath, ".download", ".temp") -- 2591
-					Content:remove(scriptPath) -- 2592
-					Content:remove(obfuscatedPath) -- 2593
-					Content:remove(tempPath) -- 2594
-					Content:mkdir(scriptPath) -- 2595
-					Content:mkdir(obfuscatedPath) -- 2596
-					Content:mkdir(tempPath) -- 2597
-					if not Content:copyAsync(path, tempPath) then -- 2598
-						goto failed -- 2598
-					end -- 2598
-					local Entry = require("Script.Dev.Entry") -- 2599
-					local luaFiles = minifyAsync(tempPath, obfuscatedPath) -- 2600
-					local scriptFiles = Entry.getAllFiles(tempPath, { -- 2601
-						"tl", -- 2601
-						"yue", -- 2601
-						"lua", -- 2601
-						"ts", -- 2601
-						"tsx", -- 2601
-						"vs", -- 2601
-						"bl", -- 2601
-						"xml", -- 2601
-						"wa", -- 2601
-						"mod" -- 2601
-					}, true) -- 2601
-					for _index_0 = 1, #scriptFiles do -- 2602
-						local file = scriptFiles[_index_0] -- 2602
-						Content:remove(Path(tempPath, file)) -- 2603
-					end -- 2602
-					for _index_0 = 1, #luaFiles do -- 2604
-						local file = luaFiles[_index_0] -- 2604
-						Content:move(Path(obfuscatedPath, file), Path(tempPath, file)) -- 2605
-					end -- 2604
-					if not Content:zipAsync(tempPath, zipFile, function(file) -- 2606
-						return not (file:match('^%.') or file:match("[\\/]%.")) -- 2607
-					end) then -- 2606
-						goto failed -- 2606
-					end -- 2606
-					return { -- 2608
-						success = true -- 2608
-					} -- 2608
-				else -- 2610
-					return { -- 2610
-						success = Content:zipAsync(path, zipFile, function(file) -- 2610
-							return not (file:match('^%.') or file:match("[\\/]%.")) -- 2611
-						end) -- 2610
-					} -- 2610
+	local Entry = require("Script.Dev.Entry") -- 2549
+	local errors = { } -- 2550
+	local files = Entry.getAllFiles(sourcePath, { -- 2551
+		"lua" -- 2551
+	}, true) -- 2551
+	do -- 2552
+		local _accum_0 = { } -- 2552
+		local _len_0 = 1 -- 2552
+		for _index_0 = 1, #files do -- 2552
+			local file = files[_index_0] -- 2552
+			if file:sub(1, 1) ~= '.' then -- 2552
+				_accum_0[_len_0] = file -- 2552
+				_len_0 = _len_0 + 1 -- 2552
+			end -- 2552
+		end -- 2552
+		files = _accum_0 -- 2552
+	end -- 2552
+	local paths -- 2553
+	do -- 2553
+		local _tbl_0 = { } -- 2553
+		for _index_0 = 1, #files do -- 2553
+			local file = files[_index_0] -- 2553
+			_tbl_0[Path:getPath(file)] = true -- 2553
+		end -- 2553
+		paths = _tbl_0 -- 2553
+	end -- 2553
+	for path in pairs(paths) do -- 2554
+		Content:mkdir(Path(minifyPath, path)) -- 2554
+	end -- 2554
+	local _ <close> = setmetatable({ }, { -- 2555
+		__close = function() -- 2555
+			package.loaded["luaminify.FormatMini"] = nil -- 2556
+			package.loaded["luaminify.ParseLua"] = nil -- 2557
+			package.loaded["luaminify.Scope"] = nil -- 2558
+			package.loaded["luaminify.Util"] = nil -- 2559
+		end -- 2555
+	}) -- 2555
+	local FormatMini -- 2560
+	do -- 2560
+		local _obj_0 = require("luaminify") -- 2560
+		FormatMini = _obj_0.FormatMini -- 2560
+	end -- 2560
+	local fileCount = #files -- 2561
+	local count = 0 -- 2562
+	for _index_0 = 1, #files do -- 2563
+		local file = files[_index_0] -- 2563
+		thread(function() -- 2564
+			local _ <close> = setmetatable({ }, { -- 2565
+				__close = function() -- 2565
+					count = count + 1 -- 2565
+				end -- 2565
+			}) -- 2565
+			local input = Path(sourcePath, file) -- 2566
+			local output = Path(minifyPath, Path:replaceExt(file, "lua")) -- 2567
+			if Content:exist(input) then -- 2568
+				local sourceCodes = Content:loadAsync(input) -- 2569
+				local res, err = FormatMini(sourceCodes) -- 2570
+				if res then -- 2571
+					Content:saveAsync(output, res) -- 2572
+					return print("Minify " .. tostring(file)) -- 2573
+				else -- 2575
+					errors[#errors + 1] = "Minify errors in " .. tostring(file) .. ".\n" .. tostring(err) -- 2575
+				end -- 2571
+			else -- 2577
+				errors[#errors + 1] = "Minify errors in " .. tostring(file) .. ".\nTarget file is not exist!" -- 2577
+			end -- 2568
+		end) -- 2564
+		sleep() -- 2578
+	end -- 2563
+	wait(function() -- 2579
+		return count == fileCount -- 2579
+	end) -- 2579
+	if #errors > 0 then -- 2580
+		print(table.concat(errors, '\n')) -- 2581
+	end -- 2580
+	print("Obfuscation done.") -- 2582
+	return files -- 2583
+end -- 2547
+local zipping = false -- 2585
+HttpServer:postSchedule("/zip", function(req) -- 2586
+	do -- 2587
+		local _type_0 = type(req) -- 2587
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2587
+		if _tab_0 then -- 2587
+			local path -- 2587
+			do -- 2587
+				local _obj_0 = req.body -- 2587
+				local _type_1 = type(_obj_0) -- 2587
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2587
+					path = _obj_0.path -- 2587
+				end -- 2587
+			end -- 2587
+			local zipFile -- 2587
+			do -- 2587
+				local _obj_0 = req.body -- 2587
+				local _type_1 = type(_obj_0) -- 2587
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2587
+					zipFile = _obj_0.zipFile -- 2587
+				end -- 2587
+			end -- 2587
+			local obfuscated -- 2587
+			do -- 2587
+				local _obj_0 = req.body -- 2587
+				local _type_1 = type(_obj_0) -- 2587
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2587
+					obfuscated = _obj_0.obfuscated -- 2587
+				end -- 2587
+			end -- 2587
+			if path ~= nil and zipFile ~= nil and obfuscated ~= nil then -- 2587
+				if zipping then -- 2588
+					goto failed -- 2588
 				end -- 2588
-			end -- 2582
-		end -- 2582
-	end -- 2582
-	::failed:: -- 2612
-	return { -- 2581
-		success = false -- 2581
-	} -- 2581
-end) -- 2581
-HttpServer:postSchedule("/unzip", function(req) -- 2614
-	do -- 2615
-		local _type_0 = type(req) -- 2615
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2615
-		if _tab_0 then -- 2615
-			local zipFile -- 2615
-			do -- 2615
-				local _obj_0 = req.body -- 2615
-				local _type_1 = type(_obj_0) -- 2615
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2615
-					zipFile = _obj_0.zipFile -- 2615
-				end -- 2615
-			end -- 2615
-			local path -- 2615
-			do -- 2615
-				local _obj_0 = req.body -- 2615
-				local _type_1 = type(_obj_0) -- 2615
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2615
-					path = _obj_0.path -- 2615
-				end -- 2615
-			end -- 2615
-			if zipFile ~= nil and path ~= nil then -- 2615
-				return { -- 2616
-					success = Content:unzipAsync(zipFile, path, function(file) -- 2616
-						return not (file:match('^%.') or file:match("[\\/]%.") or file:match("__MACOSX")) -- 2617
-					end) -- 2616
-				} -- 2616
-			end -- 2615
-		end -- 2615
-	end -- 2615
-	return { -- 2614
-		success = false -- 2614
-	} -- 2614
-end) -- 2614
-HttpServer:post("/editing-info", function(req) -- 2619
-	local Entry = require("Script.Dev.Entry") -- 2620
-	local config = Entry.getConfig() -- 2621
-	local _type_0 = type(req) -- 2622
-	local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2622
-	local _match_0 = false -- 2622
-	if _tab_0 then -- 2622
-		local editingInfo -- 2622
-		do -- 2622
-			local _obj_0 = req.body -- 2622
-			local _type_1 = type(_obj_0) -- 2622
-			if "table" == _type_1 or "userdata" == _type_1 then -- 2622
-				editingInfo = _obj_0.editingInfo -- 2622
-			end -- 2622
-		end -- 2622
-		if editingInfo ~= nil then -- 2622
-			_match_0 = true -- 2622
-			config.editingInfo = editingInfo -- 2623
-			return { -- 2624
-				success = true -- 2624
-			} -- 2624
-		end -- 2622
-	end -- 2622
-	if not _match_0 then -- 2622
-		if not (config.editingInfo ~= nil) then -- 2626
-			local folder -- 2627
-			if App.locale:match('^zh') then -- 2627
-				folder = 'zh-Hans' -- 2627
-			else -- 2627
-				folder = 'en' -- 2627
-			end -- 2627
-			config.editingInfo = json.encode({ -- 2629
-				index = 0, -- 2629
-				files = { -- 2631
-					{ -- 2632
-						key = Path(Content.assetPath, 'Doc', folder, 'welcome.md'), -- 2632
-						title = "welcome.md" -- 2633
-					} -- 2631
-				} -- 2630
-			}) -- 2628
-		end -- 2626
-		return { -- 2637
-			success = true, -- 2637
-			editingInfo = config.editingInfo -- 2637
-		} -- 2637
-	end -- 2622
+				zipping = true -- 2589
+				local _ <close> = setmetatable({ }, { -- 2590
+					__close = function() -- 2590
+						zipping = false -- 2590
+					end -- 2590
+				}) -- 2590
+				if not Content:exist(path) then -- 2591
+					goto failed -- 2591
+				end -- 2591
+				Content:mkdir(Path:getPath(zipFile)) -- 2592
+				if obfuscated then -- 2593
+					local scriptPath = Path(Content.writablePath, ".download", ".script") -- 2594
+					local obfuscatedPath = Path(Content.writablePath, ".download", ".obfuscated") -- 2595
+					local tempPath = Path(Content.writablePath, ".download", ".temp") -- 2596
+					Content:remove(scriptPath) -- 2597
+					Content:remove(obfuscatedPath) -- 2598
+					Content:remove(tempPath) -- 2599
+					Content:mkdir(scriptPath) -- 2600
+					Content:mkdir(obfuscatedPath) -- 2601
+					Content:mkdir(tempPath) -- 2602
+					if not Content:copyAsync(path, tempPath) then -- 2603
+						goto failed -- 2603
+					end -- 2603
+					local Entry = require("Script.Dev.Entry") -- 2604
+					local luaFiles = minifyAsync(tempPath, obfuscatedPath) -- 2605
+					local scriptFiles = Entry.getAllFiles(tempPath, { -- 2606
+						"tl", -- 2606
+						"yue", -- 2606
+						"lua", -- 2606
+						"ts", -- 2606
+						"tsx", -- 2606
+						"vs", -- 2606
+						"bl", -- 2606
+						"xml", -- 2606
+						"wa", -- 2606
+						"mod" -- 2606
+					}, true) -- 2606
+					for _index_0 = 1, #scriptFiles do -- 2607
+						local file = scriptFiles[_index_0] -- 2607
+						Content:remove(Path(tempPath, file)) -- 2608
+					end -- 2607
+					for _index_0 = 1, #luaFiles do -- 2609
+						local file = luaFiles[_index_0] -- 2609
+						Content:move(Path(obfuscatedPath, file), Path(tempPath, file)) -- 2610
+					end -- 2609
+					if not Content:zipAsync(tempPath, zipFile, function(file) -- 2611
+						return not (file:match('^%.') or file:match("[\\/]%.")) -- 2612
+					end) then -- 2611
+						goto failed -- 2611
+					end -- 2611
+					return { -- 2613
+						success = true -- 2613
+					} -- 2613
+				else -- 2615
+					return { -- 2615
+						success = Content:zipAsync(path, zipFile, function(file) -- 2615
+							return not (file:match('^%.') or file:match("[\\/]%.")) -- 2616
+						end) -- 2615
+					} -- 2615
+				end -- 2593
+			end -- 2587
+		end -- 2587
+	end -- 2587
+	::failed:: -- 2617
+	return { -- 2586
+		success = false -- 2586
+	} -- 2586
+end) -- 2586
+HttpServer:postSchedule("/unzip", function(req) -- 2619
+	do -- 2620
+		local _type_0 = type(req) -- 2620
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2620
+		if _tab_0 then -- 2620
+			local zipFile -- 2620
+			do -- 2620
+				local _obj_0 = req.body -- 2620
+				local _type_1 = type(_obj_0) -- 2620
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2620
+					zipFile = _obj_0.zipFile -- 2620
+				end -- 2620
+			end -- 2620
+			local path -- 2620
+			do -- 2620
+				local _obj_0 = req.body -- 2620
+				local _type_1 = type(_obj_0) -- 2620
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2620
+					path = _obj_0.path -- 2620
+				end -- 2620
+			end -- 2620
+			if zipFile ~= nil and path ~= nil then -- 2620
+				return { -- 2621
+					success = Content:unzipAsync(zipFile, path, function(file) -- 2621
+						return not (file:match('^%.') or file:match("[\\/]%.") or file:match("__MACOSX")) -- 2622
+					end) -- 2621
+				} -- 2621
+			end -- 2620
+		end -- 2620
+	end -- 2620
+	return { -- 2619
+		success = false -- 2619
+	} -- 2619
 end) -- 2619
-HttpServer:post("/command", function(req) -- 2639
-	do -- 2640
-		local _type_0 = type(req) -- 2640
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2640
-		if _tab_0 then -- 2640
-			local code -- 2640
-			do -- 2640
-				local _obj_0 = req.body -- 2640
-				local _type_1 = type(_obj_0) -- 2640
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2640
-					code = _obj_0.code -- 2640
-				end -- 2640
-			end -- 2640
-			local log -- 2640
-			do -- 2640
-				local _obj_0 = req.body -- 2640
-				local _type_1 = type(_obj_0) -- 2640
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2640
-					log = _obj_0.log -- 2640
-				end -- 2640
-			end -- 2640
-			if code ~= nil and log ~= nil then -- 2640
-				emit("AppCommand", code, log) -- 2641
-				return { -- 2642
-					success = true -- 2642
-				} -- 2642
-			end -- 2640
-		end -- 2640
-	end -- 2640
-	return { -- 2639
-		success = false -- 2639
-	} -- 2639
-end) -- 2639
-HttpServer:post("/log/save", function() -- 2644
-	local folder = ".download" -- 2645
-	local fullLogFile = "dora_full_logs.txt" -- 2646
-	local fullFolder = Path(Content.writablePath, folder) -- 2647
-	Content:mkdir(fullFolder) -- 2648
-	local logPath = Path(fullFolder, fullLogFile) -- 2649
-	if App:saveLog(logPath) then -- 2650
-		return { -- 2651
-			success = true, -- 2651
-			path = Path(folder, fullLogFile) -- 2651
-		} -- 2651
-	end -- 2650
+HttpServer:post("/editing-info", function(req) -- 2624
+	local Entry = require("Script.Dev.Entry") -- 2625
+	local config = Entry.getConfig() -- 2626
+	local _type_0 = type(req) -- 2627
+	local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2627
+	local _match_0 = false -- 2627
+	if _tab_0 then -- 2627
+		local editingInfo -- 2627
+		do -- 2627
+			local _obj_0 = req.body -- 2627
+			local _type_1 = type(_obj_0) -- 2627
+			if "table" == _type_1 or "userdata" == _type_1 then -- 2627
+				editingInfo = _obj_0.editingInfo -- 2627
+			end -- 2627
+		end -- 2627
+		if editingInfo ~= nil then -- 2627
+			_match_0 = true -- 2627
+			config.editingInfo = editingInfo -- 2628
+			return { -- 2629
+				success = true -- 2629
+			} -- 2629
+		end -- 2627
+	end -- 2627
+	if not _match_0 then -- 2627
+		if not (config.editingInfo ~= nil) then -- 2631
+			local folder -- 2632
+			if App.locale:match('^zh') then -- 2632
+				folder = 'zh-Hans' -- 2632
+			else -- 2632
+				folder = 'en' -- 2632
+			end -- 2632
+			config.editingInfo = json.encode({ -- 2634
+				index = 0, -- 2634
+				files = { -- 2636
+					{ -- 2637
+						key = Path(Content.assetPath, 'Doc', folder, 'welcome.md'), -- 2637
+						title = "welcome.md" -- 2638
+					} -- 2636
+				} -- 2635
+			}) -- 2633
+		end -- 2631
+		return { -- 2642
+			success = true, -- 2642
+			editingInfo = config.editingInfo -- 2642
+		} -- 2642
+	end -- 2627
+end) -- 2624
+HttpServer:post("/command", function(req) -- 2644
+	do -- 2645
+		local _type_0 = type(req) -- 2645
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2645
+		if _tab_0 then -- 2645
+			local code -- 2645
+			do -- 2645
+				local _obj_0 = req.body -- 2645
+				local _type_1 = type(_obj_0) -- 2645
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2645
+					code = _obj_0.code -- 2645
+				end -- 2645
+			end -- 2645
+			local log -- 2645
+			do -- 2645
+				local _obj_0 = req.body -- 2645
+				local _type_1 = type(_obj_0) -- 2645
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2645
+					log = _obj_0.log -- 2645
+				end -- 2645
+			end -- 2645
+			if code ~= nil and log ~= nil then -- 2645
+				emit("AppCommand", code, log) -- 2646
+				return { -- 2647
+					success = true -- 2647
+				} -- 2647
+			end -- 2645
+		end -- 2645
+	end -- 2645
 	return { -- 2644
 		success = false -- 2644
 	} -- 2644
 end) -- 2644
-local tailLines -- 2653
-tailLines = function(text, count) -- 2653
-	local lines = { } -- 2654
-	text = text:gsub("\r\n", "\n") -- 2655
-	for line in (text .. "\n"):gmatch("(.-)\n") do -- 2656
-		lines[#lines + 1] = line -- 2657
-	end -- 2656
-	if #lines > 0 and lines[#lines] == "" and text:sub(#text) == "\n" then -- 2658
-		table.remove(lines) -- 2659
-	end -- 2658
-	local start = math.max(1, #lines - count + 1) -- 2660
-	local out = { } -- 2661
-	for i = start, #lines do -- 2662
-		out[#out + 1] = lines[i] -- 2663
-	end -- 2662
-	return table.concat(out, "\n") -- 2664
-end -- 2653
-HttpServer:post("/log", function(req) -- 2666
-	local count = 100 -- 2667
-	if req and req.body and req.body.count ~= nil then -- 2668
-		count = req.body.count -- 2669
-	end -- 2668
-	if not (type(count) == "number" and count >= 1 and count == math.floor(count)) then -- 2670
-		return { -- 2671
-			success = false, -- 2671
-			message = "count must be a positive integer" -- 2671
-		} -- 2671
-	end -- 2670
-	local folder = ".download" -- 2672
-	local fullLogFile = "dora_full_logs.txt" -- 2673
-	local fullFolder = Path(Content.writablePath, folder) -- 2674
-	Content:mkdir(fullFolder) -- 2675
-	local logPath = Path(fullFolder, fullLogFile) -- 2676
-	if App:saveLog(logPath) then -- 2677
-		local text = Content:load(logPath) -- 2678
-		if text then -- 2679
-			return { -- 2680
-				success = true, -- 2680
-				log = tailLines(text, count) -- 2680
-			} -- 2680
-		else -- 2682
-			return { -- 2682
-				success = false, -- 2682
-				message = "failed to read log" -- 2682
-			} -- 2682
-		end -- 2679
-	else -- 2684
-		return { -- 2684
-			success = false, -- 2684
-			message = "failed to save log" -- 2684
-		} -- 2684
-	end -- 2677
-	return { -- 2666
-		success = false -- 2666
-	} -- 2666
-end) -- 2666
-HttpServer:post("/yarn/check", function(req) -- 2686
-	local yarncompile = require("yarncompile") -- 2687
-	do -- 2688
-		local _type_0 = type(req) -- 2688
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2688
-		if _tab_0 then -- 2688
-			local code -- 2688
-			do -- 2688
-				local _obj_0 = req.body -- 2688
-				local _type_1 = type(_obj_0) -- 2688
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2688
-					code = _obj_0.code -- 2688
-				end -- 2688
-			end -- 2688
-			if code ~= nil then -- 2688
-				local jsonObject = json.decode(code) -- 2689
-				if jsonObject then -- 2689
-					local errors = { } -- 2690
-					local _list_0 = jsonObject.nodes -- 2691
-					for _index_0 = 1, #_list_0 do -- 2691
-						local node = _list_0[_index_0] -- 2691
-						local title, body = node.title, node.body -- 2692
-						local luaCode, err = yarncompile(body) -- 2693
-						if not luaCode then -- 2693
-							errors[#errors + 1] = title .. ":" .. err -- 2694
-						end -- 2693
-					end -- 2691
-					return { -- 2695
-						success = true, -- 2695
-						syntaxError = table.concat(errors, "\n\n") -- 2695
-					} -- 2695
-				end -- 2689
-			end -- 2688
-		end -- 2688
-	end -- 2688
-	return { -- 2686
-		success = false -- 2686
-	} -- 2686
-end) -- 2686
-HttpServer:post("/yarn/check-file", function(req) -- 2697
-	local yarncompile = require("yarncompile") -- 2698
-	do -- 2699
-		local _type_0 = type(req) -- 2699
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2699
-		if _tab_0 then -- 2699
-			local code -- 2699
-			do -- 2699
-				local _obj_0 = req.body -- 2699
-				local _type_1 = type(_obj_0) -- 2699
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2699
-					code = _obj_0.code -- 2699
-				end -- 2699
-			end -- 2699
-			if code ~= nil then -- 2699
-				local res, _, err = yarncompile(code, true) -- 2700
-				if not res then -- 2700
-					local message, line, column, node = err[1], err[2], err[3], err[4] -- 2701
-					return { -- 2702
-						success = false, -- 2702
-						message = message, -- 2702
-						line = line, -- 2702
-						column = column, -- 2702
-						node = node -- 2702
-					} -- 2702
-				end -- 2700
-			end -- 2699
-		end -- 2699
-	end -- 2699
-	return { -- 2697
-		success = true -- 2697
-	} -- 2697
-end) -- 2697
-getWaProjectDirFromFile = function(file) -- 2704
-	local current -- 2705
-	if Content:isdir(file) then -- 2705
-		current = file -- 2705
-	else -- 2705
-		current = Path:getPath(file) -- 2705
-	end -- 2705
-	if current == "" then -- 2706
-		return nil -- 2706
-	end -- 2706
-	repeat -- 2707
-		local modPath = Path(current, "wa.mod") -- 2708
-		if Content:exist(modPath) then -- 2709
-			return current, modPath -- 2710
-		end -- 2709
-		local parent = Path:getPath(current) -- 2711
-		if parent == "" or parent == current then -- 2712
-			break -- 2712
-		end -- 2712
-		current = parent -- 2713
-	until false -- 2707
-	return nil -- 2715
-end -- 2704
-HttpServer:postSchedule("/wa/update_dora", function(req) -- 2717
-	do -- 2718
-		local _type_0 = type(req) -- 2718
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2718
-		if _tab_0 then -- 2718
-			local path -- 2718
-			do -- 2718
-				local _obj_0 = req.body -- 2718
-				local _type_1 = type(_obj_0) -- 2718
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2718
-					path = _obj_0.path -- 2718
-				end -- 2718
-			end -- 2718
-			if path ~= nil then -- 2718
-				local projDir = getWaProjectDirFromFile(path) -- 2719
-				if projDir then -- 2719
-					local sourceDoraPath = Path(Content.assetPath, "dora-wa", "vendor", "dora") -- 2720
-					if not Content:exist(sourceDoraPath) then -- 2721
-						return { -- 2722
-							success = false, -- 2722
-							message = "missing dora template" -- 2722
-						} -- 2722
-					end -- 2721
-					local targetVendorPath = Path(projDir, "vendor") -- 2723
-					local targetDoraPath = Path(targetVendorPath, "dora") -- 2724
-					if not Content:exist(targetVendorPath) then -- 2725
-						if not Content:mkdir(targetVendorPath) then -- 2726
-							return { -- 2727
-								success = false, -- 2727
-								message = "failed to create vendor folder" -- 2727
-							} -- 2727
-						end -- 2726
-					elseif not Content:isdir(targetVendorPath) then -- 2728
-						return { -- 2729
-							success = false, -- 2729
-							message = "vendor path is not a folder" -- 2729
-						} -- 2729
-					end -- 2725
-					if Content:exist(targetDoraPath) then -- 2730
-						if not Content:remove(targetDoraPath) then -- 2731
+HttpServer:post("/log/save", function() -- 2649
+	local folder = ".download" -- 2650
+	local fullLogFile = "dora_full_logs.txt" -- 2651
+	local fullFolder = Path(Content.writablePath, folder) -- 2652
+	Content:mkdir(fullFolder) -- 2653
+	local logPath = Path(fullFolder, fullLogFile) -- 2654
+	if App:saveLog(logPath) then -- 2655
+		return { -- 2656
+			success = true, -- 2656
+			path = Path(folder, fullLogFile) -- 2656
+		} -- 2656
+	end -- 2655
+	return { -- 2649
+		success = false -- 2649
+	} -- 2649
+end) -- 2649
+local tailLines -- 2658
+tailLines = function(text, count) -- 2658
+	local lines = { } -- 2659
+	text = text:gsub("\r\n", "\n") -- 2660
+	for line in (text .. "\n"):gmatch("(.-)\n") do -- 2661
+		lines[#lines + 1] = line -- 2662
+	end -- 2661
+	if #lines > 0 and lines[#lines] == "" and text:sub(#text) == "\n" then -- 2663
+		table.remove(lines) -- 2664
+	end -- 2663
+	local start = math.max(1, #lines - count + 1) -- 2665
+	local out = { } -- 2666
+	for i = start, #lines do -- 2667
+		out[#out + 1] = lines[i] -- 2668
+	end -- 2667
+	return table.concat(out, "\n") -- 2669
+end -- 2658
+HttpServer:post("/log", function(req) -- 2671
+	local count = 100 -- 2672
+	if req and req.body and req.body.count ~= nil then -- 2673
+		count = req.body.count -- 2674
+	end -- 2673
+	if not (type(count) == "number" and count >= 1 and count == math.floor(count)) then -- 2675
+		return { -- 2676
+			success = false, -- 2676
+			message = "count must be a positive integer" -- 2676
+		} -- 2676
+	end -- 2675
+	local folder = ".download" -- 2677
+	local fullLogFile = "dora_full_logs.txt" -- 2678
+	local fullFolder = Path(Content.writablePath, folder) -- 2679
+	Content:mkdir(fullFolder) -- 2680
+	local logPath = Path(fullFolder, fullLogFile) -- 2681
+	if App:saveLog(logPath) then -- 2682
+		local text = Content:load(logPath) -- 2683
+		if text then -- 2684
+			return { -- 2685
+				success = true, -- 2685
+				log = tailLines(text, count) -- 2685
+			} -- 2685
+		else -- 2687
+			return { -- 2687
+				success = false, -- 2687
+				message = "failed to read log" -- 2687
+			} -- 2687
+		end -- 2684
+	else -- 2689
+		return { -- 2689
+			success = false, -- 2689
+			message = "failed to save log" -- 2689
+		} -- 2689
+	end -- 2682
+	return { -- 2671
+		success = false -- 2671
+	} -- 2671
+end) -- 2671
+HttpServer:post("/yarn/check", function(req) -- 2691
+	local yarncompile = require("yarncompile") -- 2692
+	do -- 2693
+		local _type_0 = type(req) -- 2693
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2693
+		if _tab_0 then -- 2693
+			local code -- 2693
+			do -- 2693
+				local _obj_0 = req.body -- 2693
+				local _type_1 = type(_obj_0) -- 2693
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2693
+					code = _obj_0.code -- 2693
+				end -- 2693
+			end -- 2693
+			if code ~= nil then -- 2693
+				local jsonObject = json.decode(code) -- 2694
+				if jsonObject then -- 2694
+					local errors = { } -- 2695
+					local _list_0 = jsonObject.nodes -- 2696
+					for _index_0 = 1, #_list_0 do -- 2696
+						local node = _list_0[_index_0] -- 2696
+						local title, body = node.title, node.body -- 2697
+						local luaCode, err = yarncompile(body) -- 2698
+						if not luaCode then -- 2698
+							errors[#errors + 1] = title .. ":" .. err -- 2699
+						end -- 2698
+					end -- 2696
+					return { -- 2700
+						success = true, -- 2700
+						syntaxError = table.concat(errors, "\n\n") -- 2700
+					} -- 2700
+				end -- 2694
+			end -- 2693
+		end -- 2693
+	end -- 2693
+	return { -- 2691
+		success = false -- 2691
+	} -- 2691
+end) -- 2691
+HttpServer:post("/yarn/check-file", function(req) -- 2702
+	local yarncompile = require("yarncompile") -- 2703
+	do -- 2704
+		local _type_0 = type(req) -- 2704
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2704
+		if _tab_0 then -- 2704
+			local code -- 2704
+			do -- 2704
+				local _obj_0 = req.body -- 2704
+				local _type_1 = type(_obj_0) -- 2704
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2704
+					code = _obj_0.code -- 2704
+				end -- 2704
+			end -- 2704
+			if code ~= nil then -- 2704
+				local res, _, err = yarncompile(code, true) -- 2705
+				if not res then -- 2705
+					local message, line, column, node = err[1], err[2], err[3], err[4] -- 2706
+					return { -- 2707
+						success = false, -- 2707
+						message = message, -- 2707
+						line = line, -- 2707
+						column = column, -- 2707
+						node = node -- 2707
+					} -- 2707
+				end -- 2705
+			end -- 2704
+		end -- 2704
+	end -- 2704
+	return { -- 2702
+		success = true -- 2702
+	} -- 2702
+end) -- 2702
+getWaProjectDirFromFile = function(file) -- 2709
+	local current -- 2710
+	if Content:isdir(file) then -- 2710
+		current = file -- 2710
+	else -- 2710
+		current = Path:getPath(file) -- 2710
+	end -- 2710
+	if current == "" then -- 2711
+		return nil -- 2711
+	end -- 2711
+	repeat -- 2712
+		local modPath = Path(current, "wa.mod") -- 2713
+		if Content:exist(modPath) then -- 2714
+			return current, modPath -- 2715
+		end -- 2714
+		local parent = Path:getPath(current) -- 2716
+		if parent == "" or parent == current then -- 2717
+			break -- 2717
+		end -- 2717
+		current = parent -- 2718
+	until false -- 2712
+	return nil -- 2720
+end -- 2709
+HttpServer:postSchedule("/wa/update_dora", function(req) -- 2722
+	do -- 2723
+		local _type_0 = type(req) -- 2723
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2723
+		if _tab_0 then -- 2723
+			local path -- 2723
+			do -- 2723
+				local _obj_0 = req.body -- 2723
+				local _type_1 = type(_obj_0) -- 2723
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2723
+					path = _obj_0.path -- 2723
+				end -- 2723
+			end -- 2723
+			if path ~= nil then -- 2723
+				local projDir = getWaProjectDirFromFile(path) -- 2724
+				if projDir then -- 2724
+					local sourceDoraPath = Path(Content.assetPath, "dora-wa", "vendor", "dora") -- 2725
+					if not Content:exist(sourceDoraPath) then -- 2726
+						return { -- 2727
+							success = false, -- 2727
+							message = "missing dora template" -- 2727
+						} -- 2727
+					end -- 2726
+					local targetVendorPath = Path(projDir, "vendor") -- 2728
+					local targetDoraPath = Path(targetVendorPath, "dora") -- 2729
+					if not Content:exist(targetVendorPath) then -- 2730
+						if not Content:mkdir(targetVendorPath) then -- 2731
 							return { -- 2732
 								success = false, -- 2732
-								message = "failed to remove old dora" -- 2732
+								message = "failed to create vendor folder" -- 2732
 							} -- 2732
 						end -- 2731
-					end -- 2730
-					if not Content:copyAsync(sourceDoraPath, targetDoraPath) then -- 2733
+					elseif not Content:isdir(targetVendorPath) then -- 2733
 						return { -- 2734
 							success = false, -- 2734
-							message = "failed to copy dora" -- 2734
+							message = "vendor path is not a folder" -- 2734
 						} -- 2734
-					end -- 2733
-					return { -- 2735
-						success = true -- 2735
-					} -- 2735
-				else -- 2737
-					return { -- 2737
-						success = false, -- 2737
-						message = 'Wa file needs a project' -- 2737
-					} -- 2737
-				end -- 2719
-			end -- 2718
-		end -- 2718
-	end -- 2718
-	return { -- 2717
-		success = false, -- 2717
-		message = "invalid call" -- 2717
-	} -- 2717
-end) -- 2717
-HttpServer:postSchedule("/wa/build", function(req) -- 2739
-	do -- 2740
-		local _type_0 = type(req) -- 2740
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2740
-		if _tab_0 then -- 2740
-			local path -- 2740
-			do -- 2740
-				local _obj_0 = req.body -- 2740
-				local _type_1 = type(_obj_0) -- 2740
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2740
-					path = _obj_0.path -- 2740
-				end -- 2740
-			end -- 2740
-			if path ~= nil then -- 2740
-				local projDir = getWaProjectDirFromFile(path) -- 2741
-				if projDir then -- 2741
-					local message = Wasm:buildWaAsync(projDir) -- 2742
-					if message == "" then -- 2743
-						return { -- 2744
-							success = true -- 2744
-						} -- 2744
-					else -- 2746
-						return { -- 2746
-							success = false, -- 2746
-							message = message -- 2746
-						} -- 2746
-					end -- 2743
-				else -- 2748
-					return { -- 2748
-						success = false, -- 2748
-						message = 'Wa file needs a project' -- 2748
-					} -- 2748
-				end -- 2741
-			end -- 2740
-		end -- 2740
-	end -- 2740
-	return { -- 2749
-		success = false, -- 2749
-		message = 'failed to build' -- 2749
-	} -- 2749
-end) -- 2739
-HttpServer:postSchedule("/wa/format", function(req) -- 2751
-	do -- 2752
-		local _type_0 = type(req) -- 2752
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2752
-		if _tab_0 then -- 2752
-			local file -- 2752
-			do -- 2752
-				local _obj_0 = req.body -- 2752
-				local _type_1 = type(_obj_0) -- 2752
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2752
-					file = _obj_0.file -- 2752
-				end -- 2752
-			end -- 2752
-			if file ~= nil then -- 2752
-				local code = Wasm:formatWaAsync(file) -- 2753
-				if code == "" then -- 2754
-					return { -- 2755
-						success = false -- 2755
-					} -- 2755
-				else -- 2757
-					return { -- 2757
-						success = true, -- 2757
-						code = code -- 2757
-					} -- 2757
-				end -- 2754
-			end -- 2752
-		end -- 2752
-	end -- 2752
-	return { -- 2758
-		success = false -- 2758
-	} -- 2758
-end) -- 2751
-HttpServer:postSchedule("/wa/create", function(req) -- 2760
-	do -- 2761
-		local _type_0 = type(req) -- 2761
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2761
-		if _tab_0 then -- 2761
-			local path -- 2761
-			do -- 2761
-				local _obj_0 = req.body -- 2761
-				local _type_1 = type(_obj_0) -- 2761
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2761
-					path = _obj_0.path -- 2761
-				end -- 2761
-			end -- 2761
-			if path ~= nil then -- 2761
-				if not Content:exist(Path:getPath(path)) then -- 2762
-					return { -- 2763
-						success = false, -- 2763
-						message = "target path not existed" -- 2763
-					} -- 2763
-				end -- 2762
-				if Content:exist(path) then -- 2764
-					return { -- 2765
-						success = false, -- 2765
-						message = "target project folder existed" -- 2765
-					} -- 2765
-				end -- 2764
-				local srcPath = Path(Content.assetPath, "dora-wa", "src") -- 2766
-				local vendorPath = Path(Content.assetPath, "dora-wa", "vendor") -- 2767
-				local modPath = Path(Content.assetPath, "dora-wa", "wa.mod") -- 2768
-				if not Content:exist(srcPath) or not Content:exist(vendorPath) or not Content:exist(modPath) then -- 2769
-					return { -- 2772
-						success = false, -- 2772
-						message = "missing template project" -- 2772
-					} -- 2772
+					end -- 2730
+					if Content:exist(targetDoraPath) then -- 2735
+						if not Content:remove(targetDoraPath) then -- 2736
+							return { -- 2737
+								success = false, -- 2737
+								message = "failed to remove old dora" -- 2737
+							} -- 2737
+						end -- 2736
+					end -- 2735
+					if not Content:copyAsync(sourceDoraPath, targetDoraPath) then -- 2738
+						return { -- 2739
+							success = false, -- 2739
+							message = "failed to copy dora" -- 2739
+						} -- 2739
+					end -- 2738
+					return { -- 2740
+						success = true -- 2740
+					} -- 2740
+				else -- 2742
+					return { -- 2742
+						success = false, -- 2742
+						message = 'Wa file needs a project' -- 2742
+					} -- 2742
+				end -- 2724
+			end -- 2723
+		end -- 2723
+	end -- 2723
+	return { -- 2722
+		success = false, -- 2722
+		message = "invalid call" -- 2722
+	} -- 2722
+end) -- 2722
+HttpServer:postSchedule("/wa/build", function(req) -- 2744
+	do -- 2745
+		local _type_0 = type(req) -- 2745
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2745
+		if _tab_0 then -- 2745
+			local path -- 2745
+			do -- 2745
+				local _obj_0 = req.body -- 2745
+				local _type_1 = type(_obj_0) -- 2745
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2745
+					path = _obj_0.path -- 2745
+				end -- 2745
+			end -- 2745
+			if path ~= nil then -- 2745
+				local projDir = getWaProjectDirFromFile(path) -- 2746
+				if projDir then -- 2746
+					local message = Wasm:buildWaAsync(projDir) -- 2747
+					if message == "" then -- 2748
+						return { -- 2749
+							success = true -- 2749
+						} -- 2749
+					else -- 2751
+						return { -- 2751
+							success = false, -- 2751
+							message = message -- 2751
+						} -- 2751
+					end -- 2748
+				else -- 2753
+					return { -- 2753
+						success = false, -- 2753
+						message = 'Wa file needs a project' -- 2753
+					} -- 2753
+				end -- 2746
+			end -- 2745
+		end -- 2745
+	end -- 2745
+	return { -- 2754
+		success = false, -- 2754
+		message = 'failed to build' -- 2754
+	} -- 2754
+end) -- 2744
+HttpServer:postSchedule("/wa/format", function(req) -- 2756
+	do -- 2757
+		local _type_0 = type(req) -- 2757
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2757
+		if _tab_0 then -- 2757
+			local file -- 2757
+			do -- 2757
+				local _obj_0 = req.body -- 2757
+				local _type_1 = type(_obj_0) -- 2757
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2757
+					file = _obj_0.file -- 2757
+				end -- 2757
+			end -- 2757
+			if file ~= nil then -- 2757
+				local code = Wasm:formatWaAsync(file) -- 2758
+				if code == "" then -- 2759
+					return { -- 2760
+						success = false -- 2760
+					} -- 2760
+				else -- 2762
+					return { -- 2762
+						success = true, -- 2762
+						code = code -- 2762
+					} -- 2762
+				end -- 2759
+			end -- 2757
+		end -- 2757
+	end -- 2757
+	return { -- 2763
+		success = false -- 2763
+	} -- 2763
+end) -- 2756
+HttpServer:postSchedule("/wa/create", function(req) -- 2765
+	do -- 2766
+		local _type_0 = type(req) -- 2766
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2766
+		if _tab_0 then -- 2766
+			local path -- 2766
+			do -- 2766
+				local _obj_0 = req.body -- 2766
+				local _type_1 = type(_obj_0) -- 2766
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2766
+					path = _obj_0.path -- 2766
+				end -- 2766
+			end -- 2766
+			if path ~= nil then -- 2766
+				if not Content:exist(Path:getPath(path)) then -- 2767
+					return { -- 2768
+						success = false, -- 2768
+						message = "target path not existed" -- 2768
+					} -- 2768
+				end -- 2767
+				if Content:exist(path) then -- 2769
+					return { -- 2770
+						success = false, -- 2770
+						message = "target project folder existed" -- 2770
+					} -- 2770
 				end -- 2769
-				if not Content:mkdir(path) then -- 2773
-					return { -- 2774
-						success = false, -- 2774
-						message = "failed to create project folder" -- 2774
-					} -- 2774
-				end -- 2773
-				if not Content:copyAsync(srcPath, Path(path, "src")) then -- 2775
-					Content:remove(path) -- 2776
+				local srcPath = Path(Content.assetPath, "dora-wa", "src") -- 2771
+				local vendorPath = Path(Content.assetPath, "dora-wa", "vendor") -- 2772
+				local modPath = Path(Content.assetPath, "dora-wa", "wa.mod") -- 2773
+				if not Content:exist(srcPath) or not Content:exist(vendorPath) or not Content:exist(modPath) then -- 2774
 					return { -- 2777
 						success = false, -- 2777
-						message = "failed to copy template" -- 2777
+						message = "missing template project" -- 2777
 					} -- 2777
-				end -- 2775
-				if not Content:copyAsync(vendorPath, Path(path, "vendor")) then -- 2778
-					Content:remove(path) -- 2779
-					return { -- 2780
-						success = false, -- 2780
-						message = "failed to copy template" -- 2780
-					} -- 2780
+				end -- 2774
+				if not Content:mkdir(path) then -- 2778
+					return { -- 2779
+						success = false, -- 2779
+						message = "failed to create project folder" -- 2779
+					} -- 2779
 				end -- 2778
-				if not Content:copyAsync(modPath, Path(path, "wa.mod")) then -- 2781
-					Content:remove(path) -- 2782
-					return { -- 2783
-						success = false, -- 2783
-						message = "failed to copy template" -- 2783
-					} -- 2783
-				end -- 2781
-				return { -- 2784
-					success = true -- 2784
-				} -- 2784
-			end -- 2761
-		end -- 2761
-	end -- 2761
-	return { -- 2760
-		success = false, -- 2760
-		message = "invalid call" -- 2760
-	} -- 2760
-end) -- 2760
-local tsSnapshotGlobs = { -- 2787
-	"**/*.ts", -- 2787
-	"**/*.tsx", -- 2788
-	"**/*.lua", -- 2789
-	"!**/.*/**", -- 2790
-	"!**/node_modules/**", -- 2791
-	"!**/CMakeFiles/**" -- 2792
-} -- 2786
-local luaRuntimeModules -- 2794
-do -- 2794
-	local modules = { } -- 2795
-	for name in pairs(_compilerRuntimeModules or { }) do -- 2796
-		modules[#modules + 1] = name -- 2797
-	end -- 2796
-	local _list_0 = (_loveCompilerModules and _loveCompilerModules() or { }) -- 2798
-	for _index_0 = 1, #_list_0 do -- 2798
-		local name = _list_0[_index_0] -- 2798
-		modules[#modules + 1] = name -- 2799
-	end -- 2798
-	table.sort(modules) -- 2800
-	luaRuntimeModules = modules -- 2801
-end -- 2794
-HttpServer:post("/ts/runtime-modules", function() -- 2803
-	return { -- 2803
-		success = true, -- 2803
-		luaRuntimeModules = luaRuntimeModules, -- 2803
-		assetPath = Content.assetPath -- 2803
-	} -- 2803
-end) -- 2803
-local compilerDeclarationRoot -- 2805
-compilerDeclarationRoot = function() -- 2805
-	local locale -- 2806
-	if App.locale:match('^zh') then -- 2806
-		locale = 'zh-Hans' -- 2806
-	else -- 2806
-		locale = 'en' -- 2806
-	end -- 2806
-	return Path(Content.assetPath, "Script", "Lib", "Dora", locale) -- 2807
-end -- 2805
-local compilerDefaultLib -- 2809
-compilerDefaultLib = function() -- 2809
-	return Path(compilerDeclarationRoot(), "Dora.d.ts") -- 2809
-end -- 2809
-local _anon_func_8 = function(file) -- 2846
-	local _val_0 = Path:getExt(file) -- 2846
-	return "ts" == _val_0 or "tsx" == _val_0 -- 2846
-end -- 2846
-local collectTSVirtualFiles -- 2811
-collectTSVirtualFiles = function(sourceRoot) -- 2811
-	local files = { } -- 2812
-	local seen = { } -- 2813
-	local loaded = { } -- 2814
-	local sliceStarted = App.runningTime -- 2817
-	local addFile -- 2818
-	addFile = function(file, moduleName, virtualFile) -- 2818
-		if moduleName == nil then -- 2818
-			moduleName = nil -- 2818
-		end -- 2818
-		if virtualFile == nil then -- 2818
-			virtualFile = nil -- 2818
-		end -- 2818
-		local targetFile = virtualFile or file -- 2819
-		do -- 2820
-			local entry = seen[targetFile] -- 2820
-			if entry then -- 2820
-				if moduleName and moduleName ~= "" then -- 2821
-					entry.moduleName = moduleName -- 2821
-				end -- 2821
-				return -- 2822
-			end -- 2820
-		end -- 2820
-		if App.runningTime - sliceStarted >= 0.004 then -- 2823
-			sleep() -- 2824
-			sliceStarted = App.runningTime -- 2825
+				if not Content:copyAsync(srcPath, Path(path, "src")) then -- 2780
+					Content:remove(path) -- 2781
+					return { -- 2782
+						success = false, -- 2782
+						message = "failed to copy template" -- 2782
+					} -- 2782
+				end -- 2780
+				if not Content:copyAsync(vendorPath, Path(path, "vendor")) then -- 2783
+					Content:remove(path) -- 2784
+					return { -- 2785
+						success = false, -- 2785
+						message = "failed to copy template" -- 2785
+					} -- 2785
+				end -- 2783
+				if not Content:copyAsync(modPath, Path(path, "wa.mod")) then -- 2786
+					Content:remove(path) -- 2787
+					return { -- 2788
+						success = false, -- 2788
+						message = "failed to copy template" -- 2788
+					} -- 2788
+				end -- 2786
+				return { -- 2789
+					success = true -- 2789
+				} -- 2789
+			end -- 2766
+		end -- 2766
+	end -- 2766
+	return { -- 2765
+		success = false, -- 2765
+		message = "invalid call" -- 2765
+	} -- 2765
+end) -- 2765
+local tsSnapshotGlobs = { -- 2792
+	"**/*.ts", -- 2792
+	"**/*.tsx", -- 2793
+	"**/*.lua", -- 2794
+	"!**/.*/**", -- 2795
+	"!**/node_modules/**", -- 2796
+	"!**/CMakeFiles/**" -- 2797
+} -- 2791
+local luaRuntimeModules -- 2799
+do -- 2799
+	local modules = { } -- 2800
+	for name in pairs(_compilerRuntimeModules or { }) do -- 2801
+		modules[#modules + 1] = name -- 2802
+	end -- 2801
+	local _list_0 = (_loveCompilerModules and _loveCompilerModules() or { }) -- 2803
+	for _index_0 = 1, #_list_0 do -- 2803
+		local name = _list_0[_index_0] -- 2803
+		modules[#modules + 1] = name -- 2804
+	end -- 2803
+	table.sort(modules) -- 2805
+	luaRuntimeModules = modules -- 2806
+end -- 2799
+HttpServer:post("/ts/runtime-modules", function() -- 2808
+	return { -- 2808
+		success = true, -- 2808
+		luaRuntimeModules = luaRuntimeModules, -- 2808
+		assetPath = Content.assetPath -- 2808
+	} -- 2808
+end) -- 2808
+local compilerDeclarationRoot -- 2810
+compilerDeclarationRoot = function() -- 2810
+	local locale -- 2811
+	if App.locale:match('^zh') then -- 2811
+		locale = 'zh-Hans' -- 2811
+	else -- 2811
+		locale = 'en' -- 2811
+	end -- 2811
+	return Path(Content.assetPath, "Script", "Lib", "Dora", locale) -- 2812
+end -- 2810
+local compilerDefaultLib -- 2814
+compilerDefaultLib = function() -- 2814
+	return Path(compilerDeclarationRoot(), "Dora.d.ts") -- 2814
+end -- 2814
+local _anon_func_8 = function(file) -- 2851
+	local _val_0 = Path:getExt(file) -- 2851
+	return "ts" == _val_0 or "tsx" == _val_0 -- 2851
+end -- 2851
+local collectTSVirtualFiles -- 2816
+collectTSVirtualFiles = function(sourceRoot) -- 2816
+	local files = { } -- 2817
+	local seen = { } -- 2818
+	local loaded = { } -- 2819
+	local sliceStarted = App.runningTime -- 2822
+	local addFile -- 2823
+	addFile = function(file, moduleName, virtualFile) -- 2823
+		if moduleName == nil then -- 2823
+			moduleName = nil -- 2823
 		end -- 2823
-		if loaded[file] == nil then -- 2826
-			loaded[file] = Content:load(file) or false -- 2827
-		end -- 2826
-		local content = loaded[file] -- 2828
-		if content then -- 2828
-			local entry = { -- 2829
-				file = targetFile, -- 2829
-				content = content -- 2829
-			} -- 2829
-			if virtualFile and Path:getExt(file) == "ts" and Path:getExt(Path:getName(file)) == "d" then -- 2830
-				entry.sourcePath = file -- 2830
-			end -- 2830
-			if moduleName and moduleName ~= "" then -- 2831
-				entry.moduleName = moduleName -- 2831
-			end -- 2831
-			seen[targetFile] = entry -- 2832
-			files[#files + 1] = entry -- 2833
+		if virtualFile == nil then -- 2823
+			virtualFile = nil -- 2823
+		end -- 2823
+		local targetFile = virtualFile or file -- 2824
+		do -- 2825
+			local entry = seen[targetFile] -- 2825
+			if entry then -- 2825
+				if moduleName and moduleName ~= "" then -- 2826
+					entry.moduleName = moduleName -- 2826
+				end -- 2826
+				return -- 2827
+			end -- 2825
+		end -- 2825
+		if App.runningTime - sliceStarted >= 0.004 then -- 2828
+			sleep() -- 2829
+			sliceStarted = App.runningTime -- 2830
 		end -- 2828
-	end -- 2818
-	if sourceRoot and Content:exist(sourceRoot) and Content:isdir(sourceRoot) then -- 2834
-		local builtinScriptRoot = Path(Content.assetPath, "Script") -- 2835
-		local builtinPrefix -- 2837
-		if relativeToRoot(sourceRoot, builtinScriptRoot) == "" then -- 2837
-			builtinPrefix = "Script/" -- 2838
-		elseif relativeToRoot(sourceRoot, Content.assetPath) == "" then -- 2839
-			builtinPrefix = "" -- 2840
-		else -- 2842
-			builtinPrefix = nil -- 2842
-		end -- 2837
-		local _list_0 = Content:glob(sourceRoot, tsSnapshotGlobs, nil, false) -- 2843
-		for _index_0 = 1, #_list_0 do -- 2843
-			local subFile = _list_0[_index_0] -- 2843
-			local file = Path(sourceRoot, subFile) -- 2844
-			local moduleName = nil -- 2845
-			if builtinPrefix and _anon_func_8(file) and Path:getExt(Path:getName(file)) ~= "d" then -- 2846
-				local relative = relativeToRoot(file, builtinScriptRoot) -- 2847
-				if relative then -- 2847
-					moduleName = (builtinPrefix .. Path:replaceExt(relative, "")):gsub("\\", "/") -- 2848
-				end -- 2847
-			end -- 2846
-			addFile(file, moduleName) -- 2849
-		end -- 2843
-		local libraryRoot = Path(Content.assetPath, "Script", "Lib") -- 2850
-		if Content:isdir(libraryRoot) then -- 2851
-			local _list_1 = Content:glob(libraryRoot, tsSnapshotGlobs, nil, false) -- 2852
-			for _index_0 = 1, #_list_1 do -- 2852
-				local subFile = _list_1[_index_0] -- 2852
-				addFile(Path(libraryRoot, subFile), nil, Path(sourceRoot, subFile)) -- 2853
-			end -- 2852
-		end -- 2851
-	end -- 2834
-	local _list_0 = { -- 2854
-		"Dev", -- 2854
-		"Tools" -- 2854
-	} -- 2854
-	for _index_0 = 1, #_list_0 do -- 2854
-		local namespace = _list_0[_index_0] -- 2854
-		local builtinRoot = Path(Content.assetPath, "Script", namespace) -- 2855
-		if Content:isdir(builtinRoot) then -- 2856
-			local _list_1 = Content:glob(builtinRoot, tsSnapshotGlobs, nil, false) -- 2857
-			for _index_1 = 1, #_list_1 do -- 2857
-				local subFile = _list_1[_index_1] -- 2857
-				local file = Path(builtinRoot, subFile) -- 2858
-				addFile(file, nil, Path(sourceRoot, namespace, subFile)) -- 2859
-				addFile(file, nil, Path(sourceRoot, "Script", namespace, subFile)) -- 2860
+		if loaded[file] == nil then -- 2831
+			loaded[file] = Content:load(file) or false -- 2832
+		end -- 2831
+		local content = loaded[file] -- 2833
+		if content then -- 2833
+			local entry = { -- 2834
+				file = targetFile, -- 2834
+				content = content -- 2834
+			} -- 2834
+			if virtualFile and Path:getExt(file) == "ts" and Path:getExt(Path:getName(file)) == "d" then -- 2835
+				entry.sourcePath = file -- 2835
+			end -- 2835
+			if moduleName and moduleName ~= "" then -- 2836
+				entry.moduleName = moduleName -- 2836
+			end -- 2836
+			seen[targetFile] = entry -- 2837
+			files[#files + 1] = entry -- 2838
+		end -- 2833
+	end -- 2823
+	if sourceRoot and Content:exist(sourceRoot) and Content:isdir(sourceRoot) then -- 2839
+		local builtinScriptRoot = Path(Content.assetPath, "Script") -- 2840
+		local builtinPrefix -- 2842
+		if relativeToRoot(sourceRoot, builtinScriptRoot) == "" then -- 2842
+			builtinPrefix = "Script/" -- 2843
+		elseif relativeToRoot(sourceRoot, Content.assetPath) == "" then -- 2844
+			builtinPrefix = "" -- 2845
+		else -- 2847
+			builtinPrefix = nil -- 2847
+		end -- 2842
+		local _list_0 = Content:glob(sourceRoot, tsSnapshotGlobs, nil, false) -- 2848
+		for _index_0 = 1, #_list_0 do -- 2848
+			local subFile = _list_0[_index_0] -- 2848
+			local file = Path(sourceRoot, subFile) -- 2849
+			local moduleName = nil -- 2850
+			if builtinPrefix and _anon_func_8(file) and Path:getExt(Path:getName(file)) ~= "d" then -- 2851
+				local relative = relativeToRoot(file, builtinScriptRoot) -- 2852
+				if relative then -- 2852
+					moduleName = (builtinPrefix .. Path:replaceExt(relative, "")):gsub("\\", "/") -- 2853
+				end -- 2852
+			end -- 2851
+			addFile(file, moduleName) -- 2854
+		end -- 2848
+		local libraryRoot = Path(Content.assetPath, "Script", "Lib") -- 2855
+		if Content:isdir(libraryRoot) then -- 2856
+			local _list_1 = Content:glob(libraryRoot, tsSnapshotGlobs, nil, false) -- 2857
+			for _index_0 = 1, #_list_1 do -- 2857
+				local subFile = _list_1[_index_0] -- 2857
+				addFile(Path(libraryRoot, subFile), nil, Path(sourceRoot, subFile)) -- 2858
 			end -- 2857
 		end -- 2856
-	end -- 2854
-	local declarationRoot = compilerDeclarationRoot() -- 2861
-	local _list_1 = Content:getFiles(declarationRoot) -- 2862
-	for _index_0 = 1, #_list_1 do -- 2862
-		local file = _list_1[_index_0] -- 2862
-		if Path:getExt(file) == "ts" and Path:getExt(Path:getName(file)) == "d" then -- 2863
-			local fullPath = Path(declarationRoot, file) -- 2864
-			local moduleName = Path:getName(Path:getName(file)) -- 2865
-			addFile(fullPath, moduleName) -- 2866
-		end -- 2863
-	end -- 2862
-	local lualibBundle = Path(Content.assetPath, "Script", "Lib", "lualib_bundle.lua") -- 2867
-	local lualibBundleTarget -- 2868
-	if sourceRoot then -- 2868
-		lualibBundleTarget = Path(sourceRoot, "lualib_bundle.lua") -- 2868
-	else -- 2868
-		lualibBundleTarget = "lualib_bundle.lua" -- 2868
-	end -- 2868
-	addFile(lualibBundle, nil, lualibBundleTarget) -- 2869
-	local lualibRoot = Path(Content.assetPath, "Script", "Lib", "lualib") -- 2870
-	local _list_2 = Content:getFiles(lualibRoot) -- 2871
-	for _index_0 = 1, #_list_2 do -- 2871
-		local file = _list_2[_index_0] -- 2871
-		if Path:getExt(file) == "lua" then -- 2872
-			local virtualFile -- 2873
-			if sourceRoot then -- 2873
-				virtualFile = Path(sourceRoot, "lualib", file) -- 2873
-			else -- 2873
-				virtualFile = Path("lualib", file) -- 2873
-			end -- 2873
-			addFile(Path(lualibRoot, file), nil, virtualFile) -- 2874
-		end -- 2872
-	end -- 2871
-	return files -- 2875
-end -- 2811
-local supportsCompilerWebView -- 2877
-supportsCompilerWebView = function() -- 2877
-	local _val_0 = App.platform -- 2877
-	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 2877
-end -- 2877
-local projectCompilerScriptRoot -- 2878
-projectCompilerScriptRoot = function(sourceRoot) -- 2878
-	if not (sourceRoot and not relativeToRoot(sourceRoot, Content.assetPath)) then -- 2879
-		return nil -- 2879
-	end -- 2879
-	return GetProjectScriptRoot(sourceRoot) -- 2880
-end -- 2878
-local _anon_func_9 = function(file) -- 2884
-	local _val_0 = Path:getExt(file) -- 2884
-	return "ts" == _val_0 or "tsx" == _val_0 -- 2884
-end -- 2884
-HttpServer:postSchedule("/ts/snapshot", function(req) -- 2882
-	do -- 2883
-		local _type_0 = type(req) -- 2883
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2883
-		if _tab_0 then -- 2883
-			local file -- 2883
-			do -- 2883
-				local _obj_0 = req.body -- 2883
-				local _type_1 = type(_obj_0) -- 2883
-				if "table" == _type_1 or "userdata" == _type_1 then -- 2883
-					file = _obj_0.file -- 2883
-				end -- 2883
-			end -- 2883
-			if file ~= nil then -- 2883
-				if not (type(file) == "string" and Content:isAbsolutePath(file) and _anon_func_9(file)) then -- 2884
-					return invalidArguments -- 2884
-				end -- 2884
-				file = Path(Path:getPath(file), Path:getFilename(file)) -- 2885
-				local snapshotRoot = getProjectDirFromFile(file) or Path:getPath(file) -- 2886
-				if not (relativeToRoot(snapshotRoot, Content.writablePath) or relativeToRoot(snapshotRoot, Content.assetPath)) then -- 2887
-					return invalidArguments -- 2887
-				end -- 2887
-				return { -- 2889
-					success = true, -- 2889
-					projectRoot = snapshotRoot, -- 2890
-					projectScriptRoot = projectCompilerScriptRoot(snapshotRoot), -- 2891
-					files = collectTSVirtualFiles(snapshotRoot), -- 2892
-					luaRuntimeModules = luaRuntimeModules, -- 2893
-					assetPath = Content.assetPath, -- 2894
-					defaultLibFileName = compilerDefaultLib() -- 2895
-				} -- 2888
-			end -- 2883
-		end -- 2883
-	end -- 2883
-	return invalidArguments -- 2882
-end) -- 2882
-local webIDECompilerReady = false -- 2897
-local webIDEConnectionGeneration = 0 -- 2898
-local tsProbeId = 0 -- 2899
-local probeWebIDECompiler -- 2901
-probeWebIDECompiler = function(isCancelled) -- 2901
-	if HttpServer.wsConnectionCount == 0 then -- 2902
-		return false -- 2902
-	end -- 2902
-	tsProbeId = tsProbeId + 1 -- 2903
-	local requestId = "compiler-probe-" .. tostring(tsProbeId) -- 2904
-	local generation = webIDEConnectionGeneration -- 2905
-	local done, ready = false, false -- 2906
-	local responses, expectedResponses = 0, HttpServer.wsConnectionCount -- 2907
-	local listener = Node() -- 2908
-	listener:gslot("AppWS", function(event) -- 2909
-		if event.type == "Receive" then -- 2910
-			local res = json.decode(event.msg) -- 2911
-			if res then -- 2911
-				if res.name == "TranspileTSProbe" and res.id == requestId then -- 2912
-					responses = responses + 1 -- 2913
-					ready = ready or (res.success == true and res.httpSnapshot == true) -- 2914
-					done = ready or responses >= expectedResponses -- 2915
-				end -- 2912
-			end -- 2911
-		end -- 2910
-	end) -- 2909
-	emit("AppWS", "Send", json.encode({ -- 2916
-		name = "TranspileTSProbe", -- 2916
-		id = requestId -- 2916
-	})) -- 2916
-	local deadline = App.runningTime + 5 -- 2917
-	wait(function() -- 2918
-		return done or HttpServer.wsConnectionCount == 0 or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 2918
-	end) -- 2918
-	listener:removeFromParent() -- 2919
-	ready = ready and HttpServer.wsConnectionCount > 0 -- 2920
-	if generation == webIDEConnectionGeneration then -- 2921
-		webIDECompilerReady = ready -- 2921
-	end -- 2921
-	return ready -- 2922
-end -- 2901
-local compilerConnectionListener = Node() -- 2924
-compilerConnectionListener:addTo(Director.systemUI) -- 2926
-local _anon_func_10 = function(event) -- 2928
-	local _val_0 = event.type -- 2928
-	return "Open" == _val_0 or "Close" == _val_0 -- 2928
-end -- 2928
-compilerConnectionListener:gslot("AppWS", function(event) -- 2927
-	if _anon_func_10(event) then -- 2928
-		webIDEConnectionGeneration = webIDEConnectionGeneration + 1 -- 2929
-		webIDECompilerReady = false -- 2930
-		if HttpServer.wsConnectionCount > 0 then -- 2931
-			return thread(function() -- 2932
-				return probeWebIDECompiler() -- 2932
-			end) -- 2932
-		end -- 2931
-	end -- 2928
-end) -- 2927
-local _anon_func_11 = function(res) -- 3000
-	if res.success then -- 3000
-		return "tool" -- 3000
-	else -- 3000
-		return res.failureKind -- 3000
-	end -- 3000
-end -- 3000
-local transpileTSFileWithWebIDE -- 2934
-do -- 2934
-	local tsBuildRequestId = 0 -- 2935
-	local webIDECompilerJobs = { } -- 2936
-	local snapshotIds = setmetatable({ }, { -- 2937
-		__mode = "k" -- 2937
-	}) -- 2937
-	local previousSnapshot = nil -- 2938
-	local packFiles -- 2939
-	packFiles = function(files, base) -- 2939
-		local contents, contentIds, entries = { }, { }, { } -- 2940
-		for _index_0 = 1, #files do -- 2941
-			local entry = files[_index_0] -- 2941
-			local file, content, moduleName, sourcePath = entry.file, entry.content, entry.moduleName, entry.sourcePath -- 2942
-			if base and base[file] == content then -- 2943
-				entries[#entries + 1] = { -- 2944
-					file = file, -- 2944
-					moduleName = moduleName, -- 2944
-					sourcePath = sourcePath, -- 2944
-					unchanged = true -- 2944
-				} -- 2944
-				goto _continue_0 -- 2945
-			end -- 2943
-			local index = contentIds[content] -- 2946
-			if not index then -- 2947
-				index = #contents + 1 -- 2948
-				contents[index] = content -- 2949
-				contentIds[content] = index -- 2950
-			end -- 2947
-			entries[#entries + 1] = { -- 2951
-				file = file, -- 2951
-				moduleName = moduleName, -- 2951
-				sourcePath = sourcePath, -- 2951
-				index = index -- 2951
-			} -- 2951
-			::_continue_0:: -- 2942
-		end -- 2941
-		return { -- 2952
-			contents = contents, -- 2952
-			entries = entries -- 2952
-		} -- 2952
-	end -- 2939
-	HttpServer:post("/ts/compiler-job", function(req) -- 2954
-		do -- 2955
-			local _type_0 = type(req) -- 2955
-			local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2955
-			if _tab_0 then -- 2955
-				local id -- 2955
-				do -- 2955
-					local _obj_0 = req.body -- 2955
-					local _type_1 = type(_obj_0) -- 2955
-					if "table" == _type_1 or "userdata" == _type_1 then -- 2955
-						id = _obj_0.id -- 2955
-					end -- 2955
-				end -- 2955
-				if id ~= nil then -- 2955
-					local job = type(id) == "string" and webIDECompilerJobs[id] -- 2956
-					if job then -- 2956
-						if not (req.body.packed == true) then -- 2957
-							return job -- 2957
-						end -- 2957
-						local response = { } -- 2958
-						for key, value in pairs(job) do -- 2959
-							if not (key == "files") then -- 2960
-								response[key] = value -- 2960
-							end -- 2960
-						end -- 2959
-						local base = nil -- 2961
-						if previousSnapshot and req.body.previous == previousSnapshot.id and job.projectRoot == previousSnapshot.root then -- 2962
-							base = previousSnapshot -- 2963
+	end -- 2839
+	local _list_0 = { -- 2859
+		"Dev", -- 2859
+		"Tools" -- 2859
+	} -- 2859
+	for _index_0 = 1, #_list_0 do -- 2859
+		local namespace = _list_0[_index_0] -- 2859
+		local builtinRoot = Path(Content.assetPath, "Script", namespace) -- 2860
+		if Content:isdir(builtinRoot) then -- 2861
+			local _list_1 = Content:glob(builtinRoot, tsSnapshotGlobs, nil, false) -- 2862
+			for _index_1 = 1, #_list_1 do -- 2862
+				local subFile = _list_1[_index_1] -- 2862
+				local file = Path(builtinRoot, subFile) -- 2863
+				addFile(file, nil, Path(sourceRoot, namespace, subFile)) -- 2864
+				addFile(file, nil, Path(sourceRoot, "Script", namespace, subFile)) -- 2865
+			end -- 2862
+		end -- 2861
+	end -- 2859
+	local declarationRoot = compilerDeclarationRoot() -- 2866
+	local _list_1 = Content:getFiles(declarationRoot) -- 2867
+	for _index_0 = 1, #_list_1 do -- 2867
+		local file = _list_1[_index_0] -- 2867
+		if Path:getExt(file) == "ts" and Path:getExt(Path:getName(file)) == "d" then -- 2868
+			local fullPath = Path(declarationRoot, file) -- 2869
+			local moduleName = Path:getName(Path:getName(file)) -- 2870
+			addFile(fullPath, moduleName) -- 2871
+		end -- 2868
+	end -- 2867
+	local lualibBundle = Path(Content.assetPath, "Script", "Lib", "lualib_bundle.lua") -- 2872
+	local lualibBundleTarget -- 2873
+	if sourceRoot then -- 2873
+		lualibBundleTarget = Path(sourceRoot, "lualib_bundle.lua") -- 2873
+	else -- 2873
+		lualibBundleTarget = "lualib_bundle.lua" -- 2873
+	end -- 2873
+	addFile(lualibBundle, nil, lualibBundleTarget) -- 2874
+	local lualibRoot = Path(Content.assetPath, "Script", "Lib", "lualib") -- 2875
+	local _list_2 = Content:getFiles(lualibRoot) -- 2876
+	for _index_0 = 1, #_list_2 do -- 2876
+		local file = _list_2[_index_0] -- 2876
+		if Path:getExt(file) == "lua" then -- 2877
+			local virtualFile -- 2878
+			if sourceRoot then -- 2878
+				virtualFile = Path(sourceRoot, "lualib", file) -- 2878
+			else -- 2878
+				virtualFile = Path("lualib", file) -- 2878
+			end -- 2878
+			addFile(Path(lualibRoot, file), nil, virtualFile) -- 2879
+		end -- 2877
+	end -- 2876
+	return files -- 2880
+end -- 2816
+local supportsCompilerWebView -- 2882
+supportsCompilerWebView = function() -- 2882
+	local _val_0 = App.platform -- 2882
+	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 2882
+end -- 2882
+local projectCompilerScriptRoot -- 2883
+projectCompilerScriptRoot = function(sourceRoot) -- 2883
+	if not (sourceRoot and not relativeToRoot(sourceRoot, Content.assetPath)) then -- 2884
+		return nil -- 2884
+	end -- 2884
+	return GetProjectScriptRoot(sourceRoot) -- 2885
+end -- 2883
+local _anon_func_9 = function(file) -- 2889
+	local _val_0 = Path:getExt(file) -- 2889
+	return "ts" == _val_0 or "tsx" == _val_0 -- 2889
+end -- 2889
+HttpServer:postSchedule("/ts/snapshot", function(req) -- 2887
+	do -- 2888
+		local _type_0 = type(req) -- 2888
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2888
+		if _tab_0 then -- 2888
+			local file -- 2888
+			do -- 2888
+				local _obj_0 = req.body -- 2888
+				local _type_1 = type(_obj_0) -- 2888
+				if "table" == _type_1 or "userdata" == _type_1 then -- 2888
+					file = _obj_0.file -- 2888
+				end -- 2888
+			end -- 2888
+			if file ~= nil then -- 2888
+				if not (type(file) == "string" and Content:isAbsolutePath(file) and _anon_func_9(file)) then -- 2889
+					return invalidArguments -- 2889
+				end -- 2889
+				file = Path(Path:getPath(file), Path:getFilename(file)) -- 2890
+				local snapshotRoot = getProjectDirFromFile(file) or Path:getPath(file) -- 2891
+				if not (relativeToRoot(snapshotRoot, Content.writablePath) or relativeToRoot(snapshotRoot, Content.assetPath)) then -- 2892
+					return invalidArguments -- 2892
+				end -- 2892
+				return { -- 2894
+					success = true, -- 2894
+					projectRoot = snapshotRoot, -- 2895
+					projectScriptRoot = projectCompilerScriptRoot(snapshotRoot), -- 2896
+					files = collectTSVirtualFiles(snapshotRoot), -- 2897
+					luaRuntimeModules = luaRuntimeModules, -- 2898
+					assetPath = Content.assetPath, -- 2899
+					defaultLibFileName = compilerDefaultLib() -- 2900
+				} -- 2893
+			end -- 2888
+		end -- 2888
+	end -- 2888
+	return invalidArguments -- 2887
+end) -- 2887
+local webIDECompilerReady = false -- 2902
+local webIDEConnectionGeneration = 0 -- 2903
+local tsProbeId = 0 -- 2904
+local probeWebIDECompiler -- 2906
+probeWebIDECompiler = function(isCancelled) -- 2906
+	if HttpServer.wsConnectionCount == 0 then -- 2907
+		return false -- 2907
+	end -- 2907
+	tsProbeId = tsProbeId + 1 -- 2908
+	local requestId = "compiler-probe-" .. tostring(tsProbeId) -- 2909
+	local generation = webIDEConnectionGeneration -- 2910
+	local done, ready = false, false -- 2911
+	local responses, expectedResponses = 0, HttpServer.wsConnectionCount -- 2912
+	local listener = Node() -- 2913
+	listener:gslot("AppWS", function(event) -- 2914
+		if event.type == "Receive" then -- 2915
+			local res = json.decode(event.msg) -- 2916
+			if res then -- 2916
+				if res.name == "TranspileTSProbe" and res.id == requestId then -- 2917
+					responses = responses + 1 -- 2918
+					ready = ready or (res.success == true and res.httpSnapshot == true) -- 2919
+					done = ready or responses >= expectedResponses -- 2920
+				end -- 2917
+			end -- 2916
+		end -- 2915
+	end) -- 2914
+	emit("AppWS", "Send", json.encode({ -- 2921
+		name = "TranspileTSProbe", -- 2921
+		id = requestId -- 2921
+	})) -- 2921
+	local deadline = App.runningTime + 5 -- 2922
+	wait(function() -- 2923
+		return done or HttpServer.wsConnectionCount == 0 or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 2923
+	end) -- 2923
+	listener:removeFromParent() -- 2924
+	ready = ready and HttpServer.wsConnectionCount > 0 -- 2925
+	if generation == webIDEConnectionGeneration then -- 2926
+		webIDECompilerReady = ready -- 2926
+	end -- 2926
+	return ready -- 2927
+end -- 2906
+local compilerConnectionListener = Node() -- 2929
+compilerConnectionListener:addTo(Director.systemUI) -- 2931
+local _anon_func_10 = function(event) -- 2933
+	local _val_0 = event.type -- 2933
+	return "Open" == _val_0 or "Close" == _val_0 -- 2933
+end -- 2933
+compilerConnectionListener:gslot("AppWS", function(event) -- 2932
+	if _anon_func_10(event) then -- 2933
+		webIDEConnectionGeneration = webIDEConnectionGeneration + 1 -- 2934
+		webIDECompilerReady = false -- 2935
+		if HttpServer.wsConnectionCount > 0 then -- 2936
+			return thread(function() -- 2937
+				return probeWebIDECompiler() -- 2937
+			end) -- 2937
+		end -- 2936
+	end -- 2933
+end) -- 2932
+local _anon_func_11 = function(res) -- 3005
+	if res.success then -- 3005
+		return "tool" -- 3005
+	else -- 3005
+		return res.failureKind -- 3005
+	end -- 3005
+end -- 3005
+local transpileTSFileWithWebIDE -- 2939
+do -- 2939
+	local tsBuildRequestId = 0 -- 2940
+	local webIDECompilerJobs = { } -- 2941
+	local snapshotIds = setmetatable({ }, { -- 2942
+		__mode = "k" -- 2942
+	}) -- 2942
+	local previousSnapshot = nil -- 2943
+	local packFiles -- 2944
+	packFiles = function(files, base) -- 2944
+		local contents, contentIds, entries = { }, { }, { } -- 2945
+		for _index_0 = 1, #files do -- 2946
+			local entry = files[_index_0] -- 2946
+			local file, content, moduleName, sourcePath = entry.file, entry.content, entry.moduleName, entry.sourcePath -- 2947
+			if base and base[file] == content then -- 2948
+				entries[#entries + 1] = { -- 2949
+					file = file, -- 2949
+					moduleName = moduleName, -- 2949
+					sourcePath = sourcePath, -- 2949
+					unchanged = true -- 2949
+				} -- 2949
+				goto _continue_0 -- 2950
+			end -- 2948
+			local index = contentIds[content] -- 2951
+			if not index then -- 2952
+				index = #contents + 1 -- 2953
+				contents[index] = content -- 2954
+				contentIds[content] = index -- 2955
+			end -- 2952
+			entries[#entries + 1] = { -- 2956
+				file = file, -- 2956
+				moduleName = moduleName, -- 2956
+				sourcePath = sourcePath, -- 2956
+				index = index -- 2956
+			} -- 2956
+			::_continue_0:: -- 2947
+		end -- 2946
+		return { -- 2957
+			contents = contents, -- 2957
+			entries = entries -- 2957
+		} -- 2957
+	end -- 2944
+	HttpServer:post("/ts/compiler-job", function(req) -- 2959
+		do -- 2960
+			local _type_0 = type(req) -- 2960
+			local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 2960
+			if _tab_0 then -- 2960
+				local id -- 2960
+				do -- 2960
+					local _obj_0 = req.body -- 2960
+					local _type_1 = type(_obj_0) -- 2960
+					if "table" == _type_1 or "userdata" == _type_1 then -- 2960
+						id = _obj_0.id -- 2960
+					end -- 2960
+				end -- 2960
+				if id ~= nil then -- 2960
+					local job = type(id) == "string" and webIDECompilerJobs[id] -- 2961
+					if job then -- 2961
+						if not (req.body.packed == true) then -- 2962
+							return job -- 2962
 						end -- 2962
-						response.packedFiles = packFiles(job.files, base and base.files) -- 2964
-						response.packedFiles.baseId = base and base.id -- 2965
-						local byPath = { } -- 2966
-						local _list_0 = job.files -- 2967
-						for _index_0 = 1, #_list_0 do -- 2967
-							local entry = _list_0[_index_0] -- 2967
-							byPath[entry.file] = entry.content -- 2968
+						local response = { } -- 2963
+						for key, value in pairs(job) do -- 2964
+							if not (key == "files") then -- 2965
+								response[key] = value -- 2965
+							end -- 2965
+						end -- 2964
+						local base = nil -- 2966
+						if previousSnapshot and req.body.previous == previousSnapshot.id and job.projectRoot == previousSnapshot.root then -- 2967
+							base = previousSnapshot -- 2968
 						end -- 2967
-						previousSnapshot = { -- 2969
-							id = snapshotIds[job.files], -- 2969
-							root = job.projectRoot, -- 2969
-							files = byPath -- 2969
-						} -- 2969
-						return response -- 2970
-					end -- 2956
-				end -- 2955
-			end -- 2955
-		end -- 2955
-		return { -- 2954
-			success = false, -- 2954
-			message = "TypeScript compiler job expired" -- 2954
-		} -- 2954
-	end) -- 2954
-	transpileTSFileWithWebIDE = function(file, content, sourceRoot, files, isCancelled) -- 2971
-		if not probeWebIDECompiler(isCancelled) then -- 2972
-			if isCancelled and isCancelled() then -- 2973
-				return { -- 2974
-					success = false, -- 2974
-					file = file, -- 2974
-					message = "build canceled", -- 2974
-					interrupted = true -- 2974
-				} -- 2974
-			end -- 2973
-			return { -- 2975
-				success = false, -- 2975
-				file = file, -- 2975
-				message = "Web IDE TypeScript compiler is not ready; reload the IDE and retry", -- 2975
-				failureKind = "tool" -- 2975
-			} -- 2975
-		end -- 2972
-		tsBuildRequestId = tsBuildRequestId + 1 -- 2976
-		local requestId = "server-build-" .. tostring(tsBuildRequestId) -- 2977
-		snapshotIds[files] = snapshotIds[files] or requestId -- 2978
-		local done = false -- 2979
-		local result = nil -- 2980
-		local phase = "receiving the source snapshot" -- 2981
-		local deadline = App.runningTime + 90 -- 2982
-		webIDECompilerJobs[requestId] = { -- 2983
-			success = true, -- 2983
-			file = file, -- 2983
-			content = content, -- 2983
-			projectRoot = sourceRoot, -- 2983
-			projectScriptRoot = projectCompilerScriptRoot(sourceRoot), -- 2983
-			files = files, -- 2983
-			luaRuntimeModules = luaRuntimeModules, -- 2983
-			assetPath = Content.assetPath, -- 2983
-			defaultLibFileName = compilerDefaultLib() -- 2983
-		} -- 2983
-		local _ <close> = setmetatable({ }, { -- 2984
-			__close = function() -- 2984
-				webIDECompilerJobs[requestId] = nil -- 2984
-			end -- 2984
-		}) -- 2984
-		local listener = Node() -- 2985
-		listener:gslot("AppWS", function(event) -- 2986
-			if event.type == "Receive" then -- 2987
-				local res = json.decode(event.msg) -- 2988
-				if res then -- 2988
-					if res.id == requestId and res.name == "TranspileTSStarted" and phase == "receiving the source snapshot" then -- 2989
-						phase = "compiling TypeScript" -- 2990
-						deadline = App.runningTime + 30 -- 2991
-					end -- 2989
-					if not done and res.name == "TranspileTS" and res.id == requestId then -- 2992
-						if res.success and type(res.luaCode) == "string" and res.luaCode:match("%S") then -- 2993
-							local luaFile = Path:replaceExt(file, "lua") -- 2994
-							if Content:save(luaFile, res.luaCode) then -- 2995
-								result = { -- 2996
-									success = true, -- 2996
-									file = file -- 2996
-								} -- 2996
-							else -- 2998
-								result = { -- 2998
-									success = false, -- 2998
-									file = file, -- 2998
-									message = "failed to save " .. tostring(luaFile) -- 2998
-								} -- 2998
-							end -- 2995
-						else -- 3000
-							result = { -- 3000
-								success = false, -- 3000
-								file = file, -- 3000
-								message = res.message or "Compiler returned no Lua output", -- 3000
-								failureKind = _anon_func_11(res) -- 3000
-							} -- 3000
-						end -- 2993
-						done = true -- 3001
-					end -- 2992
-				end -- 2988
-			end -- 2987
-		end) -- 2986
-		emit("AppWS", "Send", json.encode({ -- 3002
-			name = "TranspileTS", -- 3002
-			id = requestId, -- 3002
-			snapshotViaHttp = true, -- 3002
-			snapshotId = snapshotIds[files], -- 3002
-			file = file -- 3002
-		})) -- 3002
-		wait(function() -- 3003
-			return done or HttpServer.wsConnectionCount == 0 or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 3003
-		end) -- 3003
-		listener:removeFromParent() -- 3004
-		if not done then -- 3005
-			webIDECompilerReady = false -- 3006
-			if isCancelled and isCancelled() then -- 3007
-				return { -- 3008
-					success = false, -- 3008
-					file = file, -- 3008
-					message = "build canceled", -- 3008
-					interrupted = true -- 3008
-				} -- 3008
-			end -- 3007
-			local message -- 3009
-			if HttpServer.wsConnectionCount == 0 then -- 3009
-				message = "Web IDE disconnected during TypeScript build" -- 3010
-			else -- 3012
-				message = "Web IDE TypeScript build timed out while " .. tostring(phase) -- 3012
-			end -- 3009
-			return { -- 3013
-				success = false, -- 3013
-				file = file, -- 3013
-				message = message, -- 3013
-				failureKind = "tool" -- 3013
-			} -- 3013
-		end -- 3005
-		return result -- 3014
-	end -- 2971
-end -- 2934
-local compilerReadyTimeout <const> = 15 -- 3016
-local compilerBuildTimeout <const> = 30 -- 3017
-local compilerIdleCloseSeconds <const> = 8 -- 3018
-local compilerReady = false -- 3019
-local compilerRequested = false -- 3020
-local compilerFailure = nil -- 3021
-local compilerUsers = 0 -- 3022
-local compilerCloseGeneration = 0 -- 3023
-local compilerJobId = 0 -- 3024
-local compilerJobs = { } -- 3025
-local compilerResults = { } -- 3026
-local compilerInFlight = { } -- 3027
-HttpServer:post("/compiler/ready", function() -- 3029
-	if not compilerRequested then -- 3030
-		return { -- 3030
-			success = false -- 3030
-		} -- 3030
-	end -- 3030
-	compilerReady = true -- 3031
-	return { -- 3032
-		success = true -- 3032
-	} -- 3032
-end) -- 3029
-HttpServer:post("/compiler/failure", function(req) -- 3034
+						response.packedFiles = packFiles(job.files, base and base.files) -- 2969
+						response.packedFiles.baseId = base and base.id -- 2970
+						local byPath = { } -- 2971
+						local _list_0 = job.files -- 2972
+						for _index_0 = 1, #_list_0 do -- 2972
+							local entry = _list_0[_index_0] -- 2972
+							byPath[entry.file] = entry.content -- 2973
+						end -- 2972
+						previousSnapshot = { -- 2974
+							id = snapshotIds[job.files], -- 2974
+							root = job.projectRoot, -- 2974
+							files = byPath -- 2974
+						} -- 2974
+						return response -- 2975
+					end -- 2961
+				end -- 2960
+			end -- 2960
+		end -- 2960
+		return { -- 2959
+			success = false, -- 2959
+			message = "TypeScript compiler job expired" -- 2959
+		} -- 2959
+	end) -- 2959
+	transpileTSFileWithWebIDE = function(file, content, sourceRoot, files, isCancelled) -- 2976
+		if not probeWebIDECompiler(isCancelled) then -- 2977
+			if isCancelled and isCancelled() then -- 2978
+				return { -- 2979
+					success = false, -- 2979
+					file = file, -- 2979
+					message = "build canceled", -- 2979
+					interrupted = true -- 2979
+				} -- 2979
+			end -- 2978
+			return { -- 2980
+				success = false, -- 2980
+				file = file, -- 2980
+				message = "Web IDE TypeScript compiler is not ready; reload the IDE and retry", -- 2980
+				failureKind = "tool" -- 2980
+			} -- 2980
+		end -- 2977
+		tsBuildRequestId = tsBuildRequestId + 1 -- 2981
+		local requestId = "server-build-" .. tostring(tsBuildRequestId) -- 2982
+		snapshotIds[files] = snapshotIds[files] or requestId -- 2983
+		local done = false -- 2984
+		local result = nil -- 2985
+		local phase = "receiving the source snapshot" -- 2986
+		local deadline = App.runningTime + 90 -- 2987
+		webIDECompilerJobs[requestId] = { -- 2988
+			success = true, -- 2988
+			file = file, -- 2988
+			content = content, -- 2988
+			projectRoot = sourceRoot, -- 2988
+			projectScriptRoot = projectCompilerScriptRoot(sourceRoot), -- 2988
+			files = files, -- 2988
+			luaRuntimeModules = luaRuntimeModules, -- 2988
+			assetPath = Content.assetPath, -- 2988
+			defaultLibFileName = compilerDefaultLib() -- 2988
+		} -- 2988
+		local _ <close> = setmetatable({ }, { -- 2989
+			__close = function() -- 2989
+				webIDECompilerJobs[requestId] = nil -- 2989
+			end -- 2989
+		}) -- 2989
+		local listener = Node() -- 2990
+		listener:gslot("AppWS", function(event) -- 2991
+			if event.type == "Receive" then -- 2992
+				local res = json.decode(event.msg) -- 2993
+				if res then -- 2993
+					if res.id == requestId and res.name == "TranspileTSStarted" and phase == "receiving the source snapshot" then -- 2994
+						phase = "compiling TypeScript" -- 2995
+						deadline = App.runningTime + 30 -- 2996
+					end -- 2994
+					if not done and res.name == "TranspileTS" and res.id == requestId then -- 2997
+						if res.success and type(res.luaCode) == "string" and res.luaCode:match("%S") then -- 2998
+							local luaFile = Path:replaceExt(file, "lua") -- 2999
+							if Content:save(luaFile, res.luaCode) then -- 3000
+								result = { -- 3001
+									success = true, -- 3001
+									file = file -- 3001
+								} -- 3001
+							else -- 3003
+								result = { -- 3003
+									success = false, -- 3003
+									file = file, -- 3003
+									message = "failed to save " .. tostring(luaFile) -- 3003
+								} -- 3003
+							end -- 3000
+						else -- 3005
+							result = { -- 3005
+								success = false, -- 3005
+								file = file, -- 3005
+								message = res.message or "Compiler returned no Lua output", -- 3005
+								failureKind = _anon_func_11(res) -- 3005
+							} -- 3005
+						end -- 2998
+						done = true -- 3006
+					end -- 2997
+				end -- 2993
+			end -- 2992
+		end) -- 2991
+		emit("AppWS", "Send", json.encode({ -- 3007
+			name = "TranspileTS", -- 3007
+			id = requestId, -- 3007
+			snapshotViaHttp = true, -- 3007
+			snapshotId = snapshotIds[files], -- 3007
+			file = file -- 3007
+		})) -- 3007
+		wait(function() -- 3008
+			return done or HttpServer.wsConnectionCount == 0 or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 3008
+		end) -- 3008
+		listener:removeFromParent() -- 3009
+		if not done then -- 3010
+			webIDECompilerReady = false -- 3011
+			if isCancelled and isCancelled() then -- 3012
+				return { -- 3013
+					success = false, -- 3013
+					file = file, -- 3013
+					message = "build canceled", -- 3013
+					interrupted = true -- 3013
+				} -- 3013
+			end -- 3012
+			local message -- 3014
+			if HttpServer.wsConnectionCount == 0 then -- 3014
+				message = "Web IDE disconnected during TypeScript build" -- 3015
+			else -- 3017
+				message = "Web IDE TypeScript build timed out while " .. tostring(phase) -- 3017
+			end -- 3014
+			return { -- 3018
+				success = false, -- 3018
+				file = file, -- 3018
+				message = message, -- 3018
+				failureKind = "tool" -- 3018
+			} -- 3018
+		end -- 3010
+		return result -- 3019
+	end -- 2976
+end -- 2939
+local compilerReadyTimeout <const> = 15 -- 3021
+local compilerBuildTimeout <const> = 30 -- 3022
+local compilerIdleCloseSeconds <const> = 8 -- 3023
+local compilerReady = false -- 3024
+local compilerRequested = false -- 3025
+local compilerFailure = nil -- 3026
+local compilerUsers = 0 -- 3027
+local compilerCloseGeneration = 0 -- 3028
+local compilerJobId = 0 -- 3029
+local compilerJobs = { } -- 3030
+local compilerResults = { } -- 3031
+local compilerInFlight = { } -- 3032
+HttpServer:post("/compiler/ready", function() -- 3034
 	if not compilerRequested then -- 3035
 		return { -- 3035
 			success = false -- 3035
 		} -- 3035
 	end -- 3035
-	do -- 3036
-		local _type_0 = type(req) -- 3036
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3036
-		if _tab_0 then -- 3036
-			local message -- 3036
-			do -- 3036
-				local _obj_0 = req.body -- 3036
-				local _type_1 = type(_obj_0) -- 3036
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3036
-					message = _obj_0.message -- 3036
-				end -- 3036
-			end -- 3036
-			if message ~= nil then -- 3036
-				if type(message) == "string" then -- 3037
-					compilerFailure = message -- 3038
-					compilerReady = false -- 3039
-					return { -- 3040
-						success = true -- 3040
-					} -- 3040
-				end -- 3037
-			end -- 3036
-		end -- 3036
-	end -- 3036
-	return { -- 3034
-		success = false -- 3034
-	} -- 3034
+	compilerReady = true -- 3036
+	return { -- 3037
+		success = true -- 3037
+	} -- 3037
 end) -- 3034
-HttpServer:postSchedule("/compiler/poll", function() -- 3042
-	if not compilerRequested then -- 3043
-		return { -- 3043
-			success = false -- 3043
-		} -- 3043
-	end -- 3043
-	compilerReady = true -- 3044
-	local deadline = App.runningTime + 5 -- 3045
-	wait(function() -- 3046
-		return #compilerJobs > 0 or not compilerRequested or compilerFailure or App.runningTime >= deadline -- 3046
-	end) -- 3046
-	if not (compilerRequested and not compilerFailure) then -- 3047
-		return { -- 3047
-			success = false -- 3047
-		} -- 3047
-	end -- 3047
-	local job = table.remove(compilerJobs, 1) -- 3048
-	if job then -- 3049
-		compilerInFlight[job.id] = true -- 3050
-	end -- 3049
-	return { -- 3051
-		success = true, -- 3051
-		job = job -- 3051
-	} -- 3051
-end) -- 3042
-HttpServer:post("/compiler/result", function(req) -- 3053
-	do -- 3054
-		local _type_0 = type(req) -- 3054
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3054
-		if _tab_0 then -- 3054
-			local body = req.body -- 3054
-			if body ~= nil then -- 3054
-				local id = body.id -- 3055
-				if not (id and compilerInFlight[id]) then -- 3056
-					return { -- 3056
-						success = false, -- 3056
-						message = "invalid compiler job" -- 3056
-					} -- 3056
-				end -- 3056
-				compilerInFlight[id] = nil -- 3057
-				compilerResults[id] = body -- 3058
-				return { -- 3059
-					success = true -- 3059
-				} -- 3059
-			end -- 3054
-		end -- 3054
+HttpServer:post("/compiler/failure", function(req) -- 3039
+	if not compilerRequested then -- 3040
+		return { -- 3040
+			success = false -- 3040
+		} -- 3040
+	end -- 3040
+	do -- 3041
+		local _type_0 = type(req) -- 3041
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3041
+		if _tab_0 then -- 3041
+			local message -- 3041
+			do -- 3041
+				local _obj_0 = req.body -- 3041
+				local _type_1 = type(_obj_0) -- 3041
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3041
+					message = _obj_0.message -- 3041
+				end -- 3041
+			end -- 3041
+			if message ~= nil then -- 3041
+				if type(message) == "string" then -- 3042
+					compilerFailure = message -- 3043
+					compilerReady = false -- 3044
+					return { -- 3045
+						success = true -- 3045
+					} -- 3045
+				end -- 3042
+			end -- 3041
+		end -- 3041
+	end -- 3041
+	return { -- 3039
+		success = false -- 3039
+	} -- 3039
+end) -- 3039
+HttpServer:postSchedule("/compiler/poll", function() -- 3047
+	if not compilerRequested then -- 3048
+		return { -- 3048
+			success = false -- 3048
+		} -- 3048
+	end -- 3048
+	compilerReady = true -- 3049
+	local deadline = App.runningTime + 5 -- 3050
+	wait(function() -- 3051
+		return #compilerJobs > 0 or not compilerRequested or compilerFailure or App.runningTime >= deadline -- 3051
+	end) -- 3051
+	if not (compilerRequested and not compilerFailure) then -- 3052
+		return { -- 3052
+			success = false -- 3052
+		} -- 3052
+	end -- 3052
+	local job = table.remove(compilerJobs, 1) -- 3053
+	if job then -- 3054
+		compilerInFlight[job.id] = true -- 3055
 	end -- 3054
-	return { -- 3053
-		success = false -- 3053
-	} -- 3053
-end) -- 3053
-local acquireCompiler -- 3061
-acquireCompiler = function() -- 3061
-	compilerUsers = compilerUsers + 1 -- 3062
-	compilerCloseGeneration = compilerCloseGeneration + 1 -- 3063
-	if not compilerRequested then -- 3064
-		compilerRequested = true -- 3065
-		compilerReady = false -- 3066
-		compilerFailure = nil -- 3067
-		return emit("AppWebView", "/compiler.html", true) -- 3068
-	end -- 3064
-end -- 3061
-local releaseCompiler -- 3070
-releaseCompiler = function() -- 3070
-	compilerUsers = math.max(compilerUsers - 1, 0) -- 3071
-	compilerCloseGeneration = compilerCloseGeneration + 1 -- 3072
-	if not (compilerUsers == 0) then -- 3073
-		return -- 3073
-	end -- 3073
-	local closeGeneration = compilerCloseGeneration -- 3074
-	return thread(function() -- 3075
-		local closeDeadline = App.runningTime + compilerIdleCloseSeconds -- 3076
-		wait(function() -- 3077
-			return compilerUsers > 0 or compilerCloseGeneration ~= closeGeneration or webIDECompilerReady or compilerFailure or App.runningTime >= closeDeadline -- 3078
-		end) -- 3077
-		if compilerUsers == 0 and compilerCloseGeneration == closeGeneration and compilerRequested then -- 3083
-			compilerRequested = false -- 3084
-			compilerReady = false -- 3085
-			return emit("AppWebView", "/compiler.html", false) -- 3086
-		end -- 3083
-	end) -- 3075
-end -- 3070
-local removeCompilerJob -- 3088
-removeCompilerJob = function(id) -- 3088
-	for index = #compilerJobs, 1, -1 do -- 3089
-		if compilerJobs[index].id == id then -- 3090
-			table.remove(compilerJobs, index) -- 3091
-		end -- 3090
-	end -- 3089
-	compilerInFlight[id] = nil -- 3092
-	compilerResults[id] = nil -- 3093
-end -- 3088
-local transpileTSFileWithCompiler -- 3095
-transpileTSFileWithCompiler = function(file, content, sourceRoot, files, isCancelled) -- 3095
-	acquireCompiler() -- 3096
-	local readyDeadline = App.runningTime + compilerReadyTimeout -- 3097
-	wait(function() -- 3098
-		return compilerReady or compilerFailure or App.runningTime >= readyDeadline or (isCancelled and isCancelled()) -- 3098
-	end) -- 3098
-	if not compilerReady then -- 3099
-		releaseCompiler() -- 3100
-		if isCancelled and isCancelled() then -- 3101
-			return { -- 3102
-				success = false, -- 3102
-				file = file, -- 3102
-				message = "build canceled", -- 3102
-				interrupted = true -- 3102
-			} -- 3102
-		end -- 3101
-		return { -- 3103
-			success = false, -- 3103
-			file = file, -- 3103
-			message = compilerFailure or "TypeScript compiler WebView is not ready", -- 3103
-			failureKind = "tool" -- 3103
-		} -- 3103
-	end -- 3099
-	compilerJobId = compilerJobId + 1 -- 3104
-	local jobId = compilerJobId -- 3105
-	compilerJobs[#compilerJobs + 1] = { -- 3107
-		id = jobId, -- 3107
-		file = file, -- 3108
-		content = content, -- 3109
-		projectRoot = sourceRoot, -- 3110
-		projectScriptRoot = projectCompilerScriptRoot(sourceRoot), -- 3111
-		files = files, -- 3112
-		luaRuntimeModules = luaRuntimeModules, -- 3113
-		assetPath = Content.assetPath, -- 3114
-		defaultLibFileName = compilerDefaultLib() -- 3115
-	} -- 3106
-	local deadline = App.runningTime + compilerBuildTimeout -- 3116
-	wait(function() -- 3117
-		return compilerResults[jobId] or compilerFailure or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 3117
-	end) -- 3117
-	local response = compilerResults[jobId] -- 3118
-	removeCompilerJob(jobId) -- 3119
-	releaseCompiler() -- 3120
-	if not response then -- 3121
-		if isCancelled and isCancelled() then -- 3122
-			return { -- 3123
-				success = false, -- 3123
-				file = file, -- 3123
-				message = "build canceled", -- 3123
-				interrupted = true -- 3123
-			} -- 3123
-		end -- 3122
-		return { -- 3124
-			success = false, -- 3124
-			file = file, -- 3124
-			message = compilerFailure or "TypeScript transpile timed out", -- 3124
-			failureKind = "tool" -- 3124
-		} -- 3124
-	end -- 3121
-	if response.success and type(response.luaCode) == "string" and response.luaCode:match("%S") then -- 3125
-		local luaFile = Path:replaceExt(file, "lua") -- 3126
-		if Content:save(luaFile, response.luaCode) then -- 3127
+	return { -- 3056
+		success = true, -- 3056
+		job = job -- 3056
+	} -- 3056
+end) -- 3047
+HttpServer:post("/compiler/result", function(req) -- 3058
+	do -- 3059
+		local _type_0 = type(req) -- 3059
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3059
+		if _tab_0 then -- 3059
+			local body = req.body -- 3059
+			if body ~= nil then -- 3059
+				local id = body.id -- 3060
+				if not (id and compilerInFlight[id]) then -- 3061
+					return { -- 3061
+						success = false, -- 3061
+						message = "invalid compiler job" -- 3061
+					} -- 3061
+				end -- 3061
+				compilerInFlight[id] = nil -- 3062
+				compilerResults[id] = body -- 3063
+				return { -- 3064
+					success = true -- 3064
+				} -- 3064
+			end -- 3059
+		end -- 3059
+	end -- 3059
+	return { -- 3058
+		success = false -- 3058
+	} -- 3058
+end) -- 3058
+local acquireCompiler -- 3066
+acquireCompiler = function() -- 3066
+	compilerUsers = compilerUsers + 1 -- 3067
+	compilerCloseGeneration = compilerCloseGeneration + 1 -- 3068
+	if not compilerRequested then -- 3069
+		compilerRequested = true -- 3070
+		compilerReady = false -- 3071
+		compilerFailure = nil -- 3072
+		return emit("AppWebView", "/compiler.html", true) -- 3073
+	end -- 3069
+end -- 3066
+local releaseCompiler -- 3075
+releaseCompiler = function() -- 3075
+	compilerUsers = math.max(compilerUsers - 1, 0) -- 3076
+	compilerCloseGeneration = compilerCloseGeneration + 1 -- 3077
+	if not (compilerUsers == 0) then -- 3078
+		return -- 3078
+	end -- 3078
+	local closeGeneration = compilerCloseGeneration -- 3079
+	return thread(function() -- 3080
+		local closeDeadline = App.runningTime + compilerIdleCloseSeconds -- 3081
+		wait(function() -- 3082
+			return compilerUsers > 0 or compilerCloseGeneration ~= closeGeneration or webIDECompilerReady or compilerFailure or App.runningTime >= closeDeadline -- 3083
+		end) -- 3082
+		if compilerUsers == 0 and compilerCloseGeneration == closeGeneration and compilerRequested then -- 3088
+			compilerRequested = false -- 3089
+			compilerReady = false -- 3090
+			return emit("AppWebView", "/compiler.html", false) -- 3091
+		end -- 3088
+	end) -- 3080
+end -- 3075
+local removeCompilerJob -- 3093
+removeCompilerJob = function(id) -- 3093
+	for index = #compilerJobs, 1, -1 do -- 3094
+		if compilerJobs[index].id == id then -- 3095
+			table.remove(compilerJobs, index) -- 3096
+		end -- 3095
+	end -- 3094
+	compilerInFlight[id] = nil -- 3097
+	compilerResults[id] = nil -- 3098
+end -- 3093
+local transpileTSFileWithCompiler -- 3100
+transpileTSFileWithCompiler = function(file, content, sourceRoot, files, isCancelled) -- 3100
+	acquireCompiler() -- 3101
+	local readyDeadline = App.runningTime + compilerReadyTimeout -- 3102
+	wait(function() -- 3103
+		return compilerReady or compilerFailure or App.runningTime >= readyDeadline or (isCancelled and isCancelled()) -- 3103
+	end) -- 3103
+	if not compilerReady then -- 3104
+		releaseCompiler() -- 3105
+		if isCancelled and isCancelled() then -- 3106
+			return { -- 3107
+				success = false, -- 3107
+				file = file, -- 3107
+				message = "build canceled", -- 3107
+				interrupted = true -- 3107
+			} -- 3107
+		end -- 3106
+		return { -- 3108
+			success = false, -- 3108
+			file = file, -- 3108
+			message = compilerFailure or "TypeScript compiler WebView is not ready", -- 3108
+			failureKind = "tool" -- 3108
+		} -- 3108
+	end -- 3104
+	compilerJobId = compilerJobId + 1 -- 3109
+	local jobId = compilerJobId -- 3110
+	compilerJobs[#compilerJobs + 1] = { -- 3112
+		id = jobId, -- 3112
+		file = file, -- 3113
+		content = content, -- 3114
+		projectRoot = sourceRoot, -- 3115
+		projectScriptRoot = projectCompilerScriptRoot(sourceRoot), -- 3116
+		files = files, -- 3117
+		luaRuntimeModules = luaRuntimeModules, -- 3118
+		assetPath = Content.assetPath, -- 3119
+		defaultLibFileName = compilerDefaultLib() -- 3120
+	} -- 3111
+	local deadline = App.runningTime + compilerBuildTimeout -- 3121
+	wait(function() -- 3122
+		return compilerResults[jobId] or compilerFailure or App.runningTime >= deadline or (isCancelled and isCancelled()) -- 3122
+	end) -- 3122
+	local response = compilerResults[jobId] -- 3123
+	removeCompilerJob(jobId) -- 3124
+	releaseCompiler() -- 3125
+	if not response then -- 3126
+		if isCancelled and isCancelled() then -- 3127
 			return { -- 3128
-				success = true, -- 3128
-				file = file -- 3128
+				success = false, -- 3128
+				file = file, -- 3128
+				message = "build canceled", -- 3128
+				interrupted = true -- 3128
 			} -- 3128
 		end -- 3127
 		return { -- 3129
 			success = false, -- 3129
 			file = file, -- 3129
-			message = "failed to save " .. tostring(luaFile) -- 3129
+			message = compilerFailure or "TypeScript transpile timed out", -- 3129
+			failureKind = "tool" -- 3129
 		} -- 3129
-	end -- 3125
-	return { -- 3130
-		success = false, -- 3130
-		file = file, -- 3130
-		message = response.message or "TypeScript transpile failed" -- 3130
-	} -- 3130
-end -- 3095
-local compilerFailureListener = Node() -- 3132
-compilerFailureListener:gslot("AppCompilerFailure", function(message) -- 3133
-	compilerFailure = message -- 3134
-	compilerReady = false -- 3135
-end) -- 3133
-local transpileTSFile -- 3137
-transpileTSFile = function(file, content, sourceRoot, files, isCancelled) -- 3137
-	sourceRoot = sourceRoot or (getProjectDirFromFile(file) or Path:getPath(file)) -- 3138
-	files = files or collectTSVirtualFiles(sourceRoot) -- 3139
-	if HttpServer.wsConnectionCount > 0 then -- 3140
-		local result = transpileTSFileWithWebIDE(file, content, sourceRoot, files, isCancelled) -- 3141
-		if result.success or result.interrupted or result.failureKind ~= "tool" or not supportsCompilerWebView() then -- 3142
-			return result -- 3142
-		end -- 3142
-		webIDECompilerReady = false -- 3143
-	end -- 3140
-	if supportsCompilerWebView() then -- 3144
-		return transpileTSFileWithCompiler(file, content, sourceRoot, files, isCancelled) -- 3145
-	end -- 3144
-	return { -- 3146
-		success = false, -- 3146
-		file = file, -- 3146
-		message = "Web IDE compiler not connected", -- 3146
-		failureKind = "tool" -- 3146
-	} -- 3146
-end -- 3137
-local buildTypeScriptFiles -- 3148
-buildTypeScriptFiles = function(files, sourceRoot, isCancelled, onResult) -- 3148
-	local messages = { } -- 3149
-	local recordResult -- 3150
-	recordResult = function(result) -- 3150
-		messages[#messages + 1] = result -- 3151
-		if onResult then -- 3152
-			return onResult(result) -- 3152
-		end -- 3152
-	end -- 3150
-	local fileData = { } -- 3153
-	for _index_0 = 1, #files do -- 3154
-		local file = files[_index_0] -- 3154
-		if "d" == Path:getExt(Path:getName(file)) then -- 3155
-			goto _continue_0 -- 3155
-		end -- 3155
-		local content = Content:load(file) -- 3156
-		if content then -- 3156
-			if content:match("^%s*<%?xml") then -- 3157
-				goto _continue_0 -- 3157
-			end -- 3157
-			fileData[file] = content -- 3158
-			emit("AppWS", "Send", json.encode({ -- 3159
-				name = "UpdateFile", -- 3159
-				file = file, -- 3159
-				exists = true, -- 3159
-				content = content, -- 3159
-				projectRoot = sourceRoot -- 3159
-			})) -- 3159
-		else -- 3161
-			recordResult({ -- 3161
-				success = false, -- 3161
-				file = file, -- 3161
-				message = "failed to read file" -- 3161
-			}) -- 3161
-		end -- 3156
-		::_continue_0:: -- 3155
-	end -- 3154
-	if next(fileData) then -- 3162
-		local snapshot = collectTSVirtualFiles(sourceRoot) -- 3163
-		for file, content in pairs(fileData) do -- 3164
-			if isCancelled and isCancelled() then -- 3165
-				break -- 3165
-			end -- 3165
-			recordResult(transpileTSFile(file, content, sourceRoot, snapshot, isCancelled)) -- 3166
-		end -- 3164
-	end -- 3162
-	return messages -- 3167
-end -- 3148
-local _anon_func_12 = function(message, title) -- 3176
-	if message then -- 3176
-		return "Failed to build " .. tostring(title) .. "\n" .. tostring(message) -- 3176
-	else -- 3176
-		return "Failed to build " .. tostring(title) -- 3176
-	end -- 3176
-end -- 3176
-local logTypeScriptBuildResult -- 3169
-logTypeScriptBuildResult = function(result) -- 3169
-	local file = result.file -- 3170
-	local title = relativeToRoot(file, Content.writablePath) or relativeToRoot(file, Content.assetPath) or file -- 3171
-	if result.success then -- 3172
-		return Log("Info", "Built " .. tostring(title)) -- 3173
-	else -- 3175
-		local message = result.message -- 3175
-		return Log("Error", _anon_func_12(message, title)) -- 3176
-	end -- 3172
-end -- 3169
-local buildTypeScriptBatchWithLog -- 3178
-buildTypeScriptBatchWithLog = function(files, sourceRoot) -- 3178
-	if #files == 0 then -- 3179
-		return { } -- 3179
-	end -- 3179
-	Log("Info", "Building TypeScript (" .. tostring(#files) .. " files)") -- 3180
-	return buildTypeScriptFiles(files, sourceRoot, nil, logTypeScriptBuildResult) -- 3181
-end -- 3178
-local _anon_func_13 = function(getProjectDirFromFile, isDir, path) -- 3195
-	if isDir then -- 3195
-		return path -- 3195
-	else -- 3195
-		return getProjectDirFromFile(path) or Path:getPath(path) -- 3195
-	end -- 3195
-end -- 3195
-local _anon_func_14 = function(path) -- 3198
-	local _val_0 = Path:getExt(path) -- 3198
-	return "ts" == _val_0 or "tsx" == _val_0 -- 3198
-end -- 3198
-local _anon_func_15 = function(file) -- 3203
-	local _val_0 = Path:getExt(file) -- 3203
+	end -- 3126
+	if response.success and type(response.luaCode) == "string" and response.luaCode:match("%S") then -- 3130
+		local luaFile = Path:replaceExt(file, "lua") -- 3131
+		if Content:save(luaFile, response.luaCode) then -- 3132
+			return { -- 3133
+				success = true, -- 3133
+				file = file -- 3133
+			} -- 3133
+		end -- 3132
+		return { -- 3134
+			success = false, -- 3134
+			file = file, -- 3134
+			message = "failed to save " .. tostring(luaFile) -- 3134
+		} -- 3134
+	end -- 3130
+	return { -- 3135
+		success = false, -- 3135
+		file = file, -- 3135
+		message = response.message or "TypeScript transpile failed" -- 3135
+	} -- 3135
+end -- 3100
+local compilerFailureListener = Node() -- 3137
+compilerFailureListener:gslot("AppCompilerFailure", function(message) -- 3138
+	compilerFailure = message -- 3139
+	compilerReady = false -- 3140
+end) -- 3138
+local transpileTSFile -- 3142
+transpileTSFile = function(file, content, sourceRoot, files, isCancelled) -- 3142
+	sourceRoot = sourceRoot or (getProjectDirFromFile(file) or Path:getPath(file)) -- 3143
+	files = files or collectTSVirtualFiles(sourceRoot) -- 3144
+	if HttpServer.wsConnectionCount > 0 then -- 3145
+		local result = transpileTSFileWithWebIDE(file, content, sourceRoot, files, isCancelled) -- 3146
+		if result.success or result.interrupted or result.failureKind ~= "tool" or not supportsCompilerWebView() then -- 3147
+			return result -- 3147
+		end -- 3147
+		webIDECompilerReady = false -- 3148
+	end -- 3145
+	if supportsCompilerWebView() then -- 3149
+		return transpileTSFileWithCompiler(file, content, sourceRoot, files, isCancelled) -- 3150
+	end -- 3149
+	return { -- 3151
+		success = false, -- 3151
+		file = file, -- 3151
+		message = "Web IDE compiler not connected", -- 3151
+		failureKind = "tool" -- 3151
+	} -- 3151
+end -- 3142
+local buildTypeScriptFiles -- 3153
+buildTypeScriptFiles = function(files, sourceRoot, isCancelled, onResult) -- 3153
+	local messages = { } -- 3154
+	local recordResult -- 3155
+	recordResult = function(result) -- 3155
+		messages[#messages + 1] = result -- 3156
+		if onResult then -- 3157
+			return onResult(result) -- 3157
+		end -- 3157
+	end -- 3155
+	local fileData = { } -- 3158
+	for _index_0 = 1, #files do -- 3159
+		local file = files[_index_0] -- 3159
+		if "d" == Path:getExt(Path:getName(file)) then -- 3160
+			goto _continue_0 -- 3160
+		end -- 3160
+		local content = Content:load(file) -- 3161
+		if content then -- 3161
+			if content:match("^%s*<%?xml") then -- 3162
+				goto _continue_0 -- 3162
+			end -- 3162
+			fileData[file] = content -- 3163
+			emit("AppWS", "Send", json.encode({ -- 3164
+				name = "UpdateFile", -- 3164
+				file = file, -- 3164
+				exists = true, -- 3164
+				content = content, -- 3164
+				projectRoot = sourceRoot -- 3164
+			})) -- 3164
+		else -- 3166
+			recordResult({ -- 3166
+				success = false, -- 3166
+				file = file, -- 3166
+				message = "failed to read file" -- 3166
+			}) -- 3166
+		end -- 3161
+		::_continue_0:: -- 3160
+	end -- 3159
+	if next(fileData) then -- 3167
+		local snapshot = collectTSVirtualFiles(sourceRoot) -- 3168
+		for file, content in pairs(fileData) do -- 3169
+			if isCancelled and isCancelled() then -- 3170
+				break -- 3170
+			end -- 3170
+			recordResult(transpileTSFile(file, content, sourceRoot, snapshot, isCancelled)) -- 3171
+		end -- 3169
+	end -- 3167
+	return messages -- 3172
+end -- 3153
+local _anon_func_12 = function(message, title) -- 3181
+	if message then -- 3181
+		return "Failed to build " .. tostring(title) .. "\n" .. tostring(message) -- 3181
+	else -- 3181
+		return "Failed to build " .. tostring(title) -- 3181
+	end -- 3181
+end -- 3181
+local logTypeScriptBuildResult -- 3174
+logTypeScriptBuildResult = function(result) -- 3174
+	local file = result.file -- 3175
+	local title = relativeToRoot(file, Content.writablePath) or relativeToRoot(file, Content.assetPath) or file -- 3176
+	if result.success then -- 3177
+		return Log("Info", "Built " .. tostring(title)) -- 3178
+	else -- 3180
+		local message = result.message -- 3180
+		return Log("Error", _anon_func_12(message, title)) -- 3181
+	end -- 3177
+end -- 3174
+local buildTypeScriptBatchWithLog -- 3183
+buildTypeScriptBatchWithLog = function(files, sourceRoot) -- 3183
+	if #files == 0 then -- 3184
+		return { } -- 3184
+	end -- 3184
+	Log("Info", "Building TypeScript (" .. tostring(#files) .. " files)") -- 3185
+	return buildTypeScriptFiles(files, sourceRoot, nil, logTypeScriptBuildResult) -- 3186
+end -- 3183
+local _anon_func_13 = function(getProjectDirFromFile, isDir, path) -- 3200
+	if isDir then -- 3200
+		return path -- 3200
+	else -- 3200
+		return getProjectDirFromFile(path) or Path:getPath(path) -- 3200
+	end -- 3200
+end -- 3200
+local _anon_func_14 = function(path) -- 3203
+	local _val_0 = Path:getExt(path) -- 3203
 	return "ts" == _val_0 or "tsx" == _val_0 -- 3203
 end -- 3203
-local _anon_func_16 = function(file) -- 3209
-	local _val_0 = Path:getExt(file) -- 3209
-	return "ts" == _val_0 or "tsx" == _val_0 -- 3209
-end -- 3209
-HttpServer:postSchedule("/ts/build", function(req) -- 3183
-	local finishUpdate = AgentHost.holdSourceUpdate((req.body or { }).path) -- 3184
-	local buildSucceeded = false -- 3185
-	local _ <close> = setmetatable({ }, { -- 3186
-		__close = function() -- 3186
-			return finishUpdate(buildSucceeded) -- 3186
-		end -- 3186
-	}) -- 3186
-	do -- 3187
-		local _type_0 = type(req) -- 3187
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3187
-		if _tab_0 then -- 3187
-			local path -- 3187
-			do -- 3187
-				local _obj_0 = req.body -- 3187
-				local _type_1 = type(_obj_0) -- 3187
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3187
-					path = _obj_0.path -- 3187
-				end -- 3187
-			end -- 3187
-			if path ~= nil then -- 3187
-				if not supportsCompilerWebView() and HttpServer.wsConnectionCount == 0 then -- 3188
-					return { -- 3189
-						success = false, -- 3189
-						message = "Web IDE not connected" -- 3189
-					} -- 3189
-				end -- 3188
-				local projectRoot = req.body.projectRoot -- 3190
-				local sourceRoot = getProjectSourceRoot(projectRoot) -- 3191
-				if not Content:exist(path) then -- 3192
-					return { -- 3193
-						success = false, -- 3193
-						message = "path not existed" -- 3193
-					} -- 3193
+local _anon_func_15 = function(file) -- 3208
+	local _val_0 = Path:getExt(file) -- 3208
+	return "ts" == _val_0 or "tsx" == _val_0 -- 3208
+end -- 3208
+local _anon_func_16 = function(file) -- 3214
+	local _val_0 = Path:getExt(file) -- 3214
+	return "ts" == _val_0 or "tsx" == _val_0 -- 3214
+end -- 3214
+HttpServer:postSchedule("/ts/build", function(req) -- 3188
+	local finishUpdate = AgentHost.holdSourceUpdate((req.body or { }).path) -- 3189
+	local buildSucceeded = false -- 3190
+	local _ <close> = setmetatable({ }, { -- 3191
+		__close = function() -- 3191
+			return finishUpdate(buildSucceeded) -- 3191
+		end -- 3191
+	}) -- 3191
+	do -- 3192
+		local _type_0 = type(req) -- 3192
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3192
+		if _tab_0 then -- 3192
+			local path -- 3192
+			do -- 3192
+				local _obj_0 = req.body -- 3192
+				local _type_1 = type(_obj_0) -- 3192
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3192
+					path = _obj_0.path -- 3192
 				end -- 3192
-				local isDir = Content:isdir(path) -- 3194
-				sourceRoot = sourceRoot or _anon_func_13(getProjectDirFromFile, isDir, path) -- 3195
-				local messages = { } -- 3196
-				if not isDir then -- 3197
-					if not (_anon_func_14(path)) then -- 3198
-						return { -- 3198
-							success = false, -- 3198
-							message = "expecting a TypeScript file" -- 3198
-						} -- 3198
-					end -- 3198
-					messages = buildTypeScriptFiles({ -- 3199
-						path -- 3199
-					}, sourceRoot, nil, logTypeScriptBuildResult) -- 3199
-				else -- 3200
-					local selected = req.body.files -- 3200
-					if selected then -- 3200
-						if not (type(selected) == "table") then -- 3201
-							return { -- 3201
-								success = false, -- 3201
-								message = "invalid TypeScript targets" -- 3201
-							} -- 3201
-						end -- 3201
-						for _index_0 = 1, #selected do -- 3202
-							local file = selected[_index_0] -- 3202
-							if not (type(file) == "string" and Content:isAbsolutePath(file) and relativeToRoot(file, path) and _anon_func_15(file)) then -- 3203
-								return { -- 3204
-									success = false, -- 3204
-									message = "TypeScript target must be inside the build directory" -- 3204
-								} -- 3204
-							end -- 3203
-						end -- 3202
-						messages = buildTypeScriptBatchWithLog(selected, sourceRoot) -- 3205
-					else -- 3207
-						local BuildPlan = require("Agent.Tool.BuildPlan") -- 3207
-						local _list_0 = BuildPlan.planDirectoryBuild(path, sourceRoot, { -- 3208
-							"!**/.*/**" -- 3208
-						}) -- 3208
-						for _index_0 = 1, #_list_0 do -- 3208
-							local unit = _list_0[_index_0] -- 3208
-							local files -- 3209
-							do -- 3209
-								local _accum_0 = { } -- 3209
-								local _len_0 = 1 -- 3209
-								local _list_1 = unit.files -- 3209
-								for _index_1 = 1, #_list_1 do -- 3209
-									local file = _list_1[_index_1] -- 3209
-									if _anon_func_16(file) then -- 3209
-										_accum_0[_len_0] = file -- 3209
-										_len_0 = _len_0 + 1 -- 3209
-									end -- 3209
-								end -- 3209
-								files = _accum_0 -- 3209
-							end -- 3209
-							local _list_1 = buildTypeScriptBatchWithLog(files, unit.projectRoot or sourceRoot) -- 3210
-							for _index_1 = 1, #_list_1 do -- 3210
-								local result = _list_1[_index_1] -- 3210
-								messages[#messages + 1] = result -- 3211
-							end -- 3210
-						end -- 3208
-					end -- 3200
+			end -- 3192
+			if path ~= nil then -- 3192
+				if not supportsCompilerWebView() and HttpServer.wsConnectionCount == 0 then -- 3193
+					return { -- 3194
+						success = false, -- 3194
+						message = "Web IDE not connected" -- 3194
+					} -- 3194
+				end -- 3193
+				local projectRoot = req.body.projectRoot -- 3195
+				local sourceRoot = getProjectSourceRoot(projectRoot) -- 3196
+				if not Content:exist(path) then -- 3197
+					return { -- 3198
+						success = false, -- 3198
+						message = "path not existed" -- 3198
+					} -- 3198
 				end -- 3197
-				local success = true -- 3212
-				for _index_0 = 1, #messages do -- 3213
-					local item = messages[_index_0] -- 3213
-					if not item.success then -- 3214
-						success = false -- 3215
-					end -- 3214
-				end -- 3213
-				local message = nil -- 3216
-				if not success then -- 3217
-					message = "TypeScript compilation failed" -- 3217
-				end -- 3217
-				buildSucceeded = success -- 3218
-				return { -- 3219
-					success = success, -- 3219
-					messages = messages, -- 3219
-					message = message -- 3219
-				} -- 3219
-			end -- 3187
-		end -- 3187
-	end -- 3187
-	return { -- 3183
-		success = false -- 3183
-	} -- 3183
-end) -- 3183
-HttpServer:post("/download", function(req) -- 3221
-	do -- 3222
-		local _type_0 = type(req) -- 3222
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3222
-		if _tab_0 then -- 3222
-			local url -- 3222
-			do -- 3222
-				local _obj_0 = req.body -- 3222
-				local _type_1 = type(_obj_0) -- 3222
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3222
-					url = _obj_0.url -- 3222
+				local isDir = Content:isdir(path) -- 3199
+				sourceRoot = sourceRoot or _anon_func_13(getProjectDirFromFile, isDir, path) -- 3200
+				local messages = { } -- 3201
+				if not isDir then -- 3202
+					if not (_anon_func_14(path)) then -- 3203
+						return { -- 3203
+							success = false, -- 3203
+							message = "expecting a TypeScript file" -- 3203
+						} -- 3203
+					end -- 3203
+					messages = buildTypeScriptFiles({ -- 3204
+						path -- 3204
+					}, sourceRoot, nil, logTypeScriptBuildResult) -- 3204
+				else -- 3205
+					local selected = req.body.files -- 3205
+					if selected then -- 3205
+						if not (type(selected) == "table") then -- 3206
+							return { -- 3206
+								success = false, -- 3206
+								message = "invalid TypeScript targets" -- 3206
+							} -- 3206
+						end -- 3206
+						for _index_0 = 1, #selected do -- 3207
+							local file = selected[_index_0] -- 3207
+							if not (type(file) == "string" and Content:isAbsolutePath(file) and relativeToRoot(file, path) and _anon_func_15(file)) then -- 3208
+								return { -- 3209
+									success = false, -- 3209
+									message = "TypeScript target must be inside the build directory" -- 3209
+								} -- 3209
+							end -- 3208
+						end -- 3207
+						messages = buildTypeScriptBatchWithLog(selected, sourceRoot) -- 3210
+					else -- 3212
+						local BuildPlan = require("Agent.Tool.BuildPlan") -- 3212
+						local _list_0 = BuildPlan.planDirectoryBuild(path, sourceRoot, { -- 3213
+							"!**/.*/**" -- 3213
+						}) -- 3213
+						for _index_0 = 1, #_list_0 do -- 3213
+							local unit = _list_0[_index_0] -- 3213
+							local files -- 3214
+							do -- 3214
+								local _accum_0 = { } -- 3214
+								local _len_0 = 1 -- 3214
+								local _list_1 = unit.files -- 3214
+								for _index_1 = 1, #_list_1 do -- 3214
+									local file = _list_1[_index_1] -- 3214
+									if _anon_func_16(file) then -- 3214
+										_accum_0[_len_0] = file -- 3214
+										_len_0 = _len_0 + 1 -- 3214
+									end -- 3214
+								end -- 3214
+								files = _accum_0 -- 3214
+							end -- 3214
+							local _list_1 = buildTypeScriptBatchWithLog(files, unit.projectRoot or sourceRoot) -- 3215
+							for _index_1 = 1, #_list_1 do -- 3215
+								local result = _list_1[_index_1] -- 3215
+								messages[#messages + 1] = result -- 3216
+							end -- 3215
+						end -- 3213
+					end -- 3205
+				end -- 3202
+				local success = true -- 3217
+				for _index_0 = 1, #messages do -- 3218
+					local item = messages[_index_0] -- 3218
+					if not item.success then -- 3219
+						success = false -- 3220
+					end -- 3219
+				end -- 3218
+				local message = nil -- 3221
+				if not success then -- 3222
+					message = "TypeScript compilation failed" -- 3222
 				end -- 3222
-			end -- 3222
-			local target -- 3222
-			do -- 3222
-				local _obj_0 = req.body -- 3222
-				local _type_1 = type(_obj_0) -- 3222
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3222
-					target = _obj_0.target -- 3222
-				end -- 3222
-			end -- 3222
-			if url ~= nil and target ~= nil then -- 3222
-				local Entry = require("Script.Dev.Entry") -- 3223
-				Entry.downloadFile(url, target) -- 3224
-				return { -- 3225
-					success = true -- 3225
-				} -- 3225
-			end -- 3222
-		end -- 3222
-	end -- 3222
-	return { -- 3221
-		success = false -- 3221
-	} -- 3221
-end) -- 3221
-local isDesktopPlatform -- 3227
-isDesktopPlatform = function() -- 3227
-	local _val_0 = App.platform -- 3228
-	return "Linux" == _val_0 or "Windows" == _val_0 or "macOS" == _val_0 -- 3228
-end -- 3227
-local nativeIDEState, nativeIDEMessage = "stopped", "" -- 3230
-local nativeIDEListener = Node() -- 3231
-nativeIDEListener:addTo(Director.systemUI) -- 3232
-nativeIDEListener:gslot("AppIDEState", function(state, message) -- 3233
-	nativeIDEState, nativeIDEMessage = state, message -- 3234
-end) -- 3233
-local _anon_func_17 = function() -- 3237
-	local _val_0 = App.platform -- 3237
-	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 3237
-end -- 3237
-HttpServer:post("/ide", function(req) -- 3236
-	if not (_anon_func_17()) then -- 3237
-		return { -- 3237
-			success = false, -- 3237
-			message = "Native IDE is unavailable" -- 3237
-		} -- 3237
-	end -- 3237
-	if not App.webIDEEnabled then -- 3238
-		return { -- 3238
-			success = false, -- 3238
-			message = "Embedded Web IDE is disabled" -- 3238
-		} -- 3238
-	end -- 3238
-	do -- 3239
-		local _type_0 = type(req) -- 3239
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3239
-		if _tab_0 then -- 3239
-			local action -- 3239
-			do -- 3239
-				local _obj_0 = req.body -- 3239
-				local _type_1 = type(_obj_0) -- 3239
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3239
-					action = _obj_0.action -- 3239
-				end -- 3239
-			end -- 3239
-			if action ~= nil then -- 3239
-				if ("show" == action or "hide" == action or "stop" == action or "reload" == action or "toggle" == action) then -- 3240
-					emit("AppWebView", "/ide/" .. action, true) -- 3241
-					return { -- 3242
-						success = true -- 3242
-					} -- 3242
-				end -- 3240
-			end -- 3239
-		end -- 3239
-	end -- 3239
-	return { -- 3236
-		success = false, -- 3236
-		message = "invalid IDE action" -- 3236
-	} -- 3236
-end) -- 3236
-local _anon_func_18 = function() -- 3258
-	local _val_0 = App.platform -- 3258
-	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 3258
-end -- 3258
-local getServerStatus -- 3244
-getServerStatus = function() -- 3244
-	local Entry = require("Script.Dev.Entry") -- 3245
-	local running = Entry.getCurrentEntryStatus() -- 3246
-	local waTemplateReady = Content:exist(Path(Content.assetPath, "dora-wa", "wa.mod")) -- 3247
-	local wsConnectionCount = HttpServer.wsConnectionCount -- 3248
-	return { -- 3250
-		success = true, -- 3250
-		platform = App.platform, -- 3251
-		locale = App.locale, -- 3252
-		version = App.version, -- 3253
-		url = "http://localhost:8866", -- 3254
-		wsConnectionCount = wsConnectionCount, -- 3255
-		webIDEConnected = wsConnectionCount > 0, -- 3256
-		nativeIDE = { -- 3258
-			supported = _anon_func_18(), -- 3258
-			enabled = App.webIDEEnabled, -- 3259
-			state = nativeIDEState, -- 3260
-			message = nativeIDEMessage -- 3261
-		}, -- 3257
-		typescriptCompiler = { -- 3263
-			webIDEReady = webIDECompilerReady, -- 3263
-			webIDEGeneration = webIDEConnectionGeneration, -- 3264
-			embeddedSupported = supportsCompilerWebView(), -- 3265
-			embeddedRequested = compilerRequested, -- 3266
-			embeddedReady = compilerReady, -- 3267
-			users = compilerUsers, -- 3268
-			queuedJobs = #compilerJobs, -- 3269
-			failure = compilerFailure -- 3270
+				buildSucceeded = success -- 3223
+				return { -- 3224
+					success = success, -- 3224
+					messages = messages, -- 3224
+					message = message -- 3224
+				} -- 3224
+			end -- 3192
+		end -- 3192
+	end -- 3192
+	return { -- 3188
+		success = false -- 3188
+	} -- 3188
+end) -- 3188
+HttpServer:post("/download", function(req) -- 3226
+	do -- 3227
+		local _type_0 = type(req) -- 3227
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3227
+		if _tab_0 then -- 3227
+			local url -- 3227
+			do -- 3227
+				local _obj_0 = req.body -- 3227
+				local _type_1 = type(_obj_0) -- 3227
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3227
+					url = _obj_0.url -- 3227
+				end -- 3227
+			end -- 3227
+			local target -- 3227
+			do -- 3227
+				local _obj_0 = req.body -- 3227
+				local _type_1 = type(_obj_0) -- 3227
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3227
+					target = _obj_0.target -- 3227
+				end -- 3227
+			end -- 3227
+			if url ~= nil and target ~= nil then -- 3227
+				local Entry = require("Script.Dev.Entry") -- 3228
+				Entry.downloadFile(url, target) -- 3229
+				return { -- 3230
+					success = true -- 3230
+				} -- 3230
+			end -- 3227
+		end -- 3227
+	end -- 3227
+	return { -- 3226
+		success = false -- 3226
+	} -- 3226
+end) -- 3226
+local isDesktopPlatform -- 3232
+isDesktopPlatform = function() -- 3232
+	local _val_0 = App.platform -- 3233
+	return "Linux" == _val_0 or "Windows" == _val_0 or "macOS" == _val_0 -- 3233
+end -- 3232
+local nativeIDEState, nativeIDEMessage = "stopped", "" -- 3235
+local nativeIDEListener = Node() -- 3236
+nativeIDEListener:addTo(Director.systemUI) -- 3237
+nativeIDEListener:gslot("AppIDEState", function(state, message) -- 3238
+	nativeIDEState, nativeIDEMessage = state, message -- 3239
+end) -- 3238
+local _anon_func_17 = function() -- 3242
+	local _val_0 = App.platform -- 3242
+	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 3242
+end -- 3242
+HttpServer:post("/ide", function(req) -- 3241
+	if not (_anon_func_17()) then -- 3242
+		return { -- 3242
+			success = false, -- 3242
+			message = "Native IDE is unavailable" -- 3242
+		} -- 3242
+	end -- 3242
+	if not App.webIDEEnabled then -- 3243
+		return { -- 3243
+			success = false, -- 3243
+			message = "Embedded Web IDE is disabled" -- 3243
+		} -- 3243
+	end -- 3243
+	do -- 3244
+		local _type_0 = type(req) -- 3244
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3244
+		if _tab_0 then -- 3244
+			local action -- 3244
+			do -- 3244
+				local _obj_0 = req.body -- 3244
+				local _type_1 = type(_obj_0) -- 3244
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3244
+					action = _obj_0.action -- 3244
+				end -- 3244
+			end -- 3244
+			if action ~= nil then -- 3244
+				if ("show" == action or "hide" == action or "stop" == action or "reload" == action or "toggle" == action) then -- 3245
+					emit("AppWebView", "/ide/" .. action, true) -- 3246
+					return { -- 3247
+						success = true -- 3247
+					} -- 3247
+				end -- 3245
+			end -- 3244
+		end -- 3244
+	end -- 3244
+	return { -- 3241
+		success = false, -- 3241
+		message = "invalid IDE action" -- 3241
+	} -- 3241
+end) -- 3241
+local _anon_func_18 = function() -- 3263
+	local _val_0 = App.platform -- 3263
+	return "Android" == _val_0 or "macOS" == _val_0 or "Windows" == _val_0 -- 3263
+end -- 3263
+local getServerStatus -- 3249
+getServerStatus = function() -- 3249
+	local Entry = require("Script.Dev.Entry") -- 3250
+	local running = Entry.getCurrentEntryStatus() -- 3251
+	local waTemplateReady = Content:exist(Path(Content.assetPath, "dora-wa", "wa.mod")) -- 3252
+	local wsConnectionCount = HttpServer.wsConnectionCount -- 3253
+	return { -- 3255
+		success = true, -- 3255
+		platform = App.platform, -- 3256
+		locale = App.locale, -- 3257
+		version = App.version, -- 3258
+		url = "http://localhost:8866", -- 3259
+		wsConnectionCount = wsConnectionCount, -- 3260
+		webIDEConnected = wsConnectionCount > 0, -- 3261
+		nativeIDE = { -- 3263
+			supported = _anon_func_18(), -- 3263
+			enabled = App.webIDEEnabled, -- 3264
+			state = nativeIDEState, -- 3265
+			message = nativeIDEMessage -- 3266
 		}, -- 3262
-		assetPath = Content.assetPath, -- 3271
-		writablePath = Content.writablePath, -- 3272
-		appPath = Content.appPath, -- 3273
-		waTemplateReady = waTemplateReady, -- 3274
-		running = running -- 3275
-	} -- 3249
-end -- 3244
-HttpServer:post("/status", function() -- 3278
-	return getServerStatus() -- 3279
-end) -- 3278
-HttpServer:postSchedule("/doctor/fix", function(req) -- 3281
-	do -- 3282
-		local _type_0 = type(req) -- 3282
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3282
-		if _tab_0 then -- 3282
-			local openWebIDE -- 3282
-			do -- 3282
-				local _obj_0 = req.body -- 3282
-				local _type_1 = type(_obj_0) -- 3282
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3282
-					openWebIDE = _obj_0.openWebIDE -- 3282
-				end -- 3282
-			end -- 3282
-			if openWebIDE ~= nil then -- 3282
-				if not openWebIDE then -- 3283
-					return { -- 3284
-						success = false, -- 3284
-						message = "nothing to fix" -- 3284
-					} -- 3284
-				end -- 3283
-				local status = getServerStatus() -- 3285
-				if status.webIDEConnected then -- 3286
-					return { -- 3287
-						success = true, -- 3287
-						fixed = false, -- 3287
-						message = "Web IDE already connected.", -- 3287
-						status = status -- 3287
-					} -- 3287
-				end -- 3286
-				local waitSeconds = math.max(0, math.min(10, tonumber(req.body.waitSeconds) or 3)) -- 3288
-				if waitSeconds > 0 then -- 3289
-					local deadline = os.time() + waitSeconds -- 3290
-					repeat -- 3291
-						sleep(0.2) -- 3292
-						status = getServerStatus() -- 3293
-						if status.webIDEConnected then -- 3294
-							return { -- 3295
-								success = true, -- 3295
-								fixed = false, -- 3295
-								reconnected = true, -- 3295
-								message = "Web IDE reconnected.", -- 3295
-								status = status -- 3295
-							} -- 3295
-						end -- 3294
-					until os.time() >= deadline -- 3291
-				end -- 3289
-				if not isDesktopPlatform() then -- 3297
-					return { -- 3298
-						success = false, -- 3298
-						message = "opening Web IDE is only supported on desktop platforms", -- 3298
-						status = status -- 3298
-					} -- 3298
-				end -- 3297
-				local url = "http://localhost:8866" -- 3299
-				App:openURL(url) -- 3300
-				status.openedURL = url -- 3301
-				return { -- 3302
-					success = true, -- 3302
-					fixed = true, -- 3302
-					message = "Opened Web IDE in the local browser.", -- 3302
-					url = url, -- 3302
-					status = status -- 3302
-				} -- 3302
-			end -- 3282
-		end -- 3282
-	end -- 3282
-	return { -- 3281
-		success = false, -- 3281
-		message = "invalid call" -- 3281
-	} -- 3281
-end) -- 3281
-local status = { } -- 3304
-_module_0 = status -- 3305
-status.transpileTSFile = transpileTSFile -- 3307
-status.buildTypeScriptFiles = buildTypeScriptFiles -- 3308
-HttpServer:post("/build/plan", function(req) -- 3310
-	do -- 3311
-		local _type_0 = type(req) -- 3311
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3311
-		if _tab_0 then -- 3311
-			local path -- 3311
-			do -- 3311
-				local _obj_0 = req.body -- 3311
-				local _type_1 = type(_obj_0) -- 3311
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3311
-					path = _obj_0.path -- 3311
-				end -- 3311
-			end -- 3311
-			if path ~= nil then -- 3311
-				if not (type(path) == "string" and Content:isAbsolutePath(path) and Content:isdir(path)) then -- 3312
-					return invalidArguments -- 3312
-				end -- 3312
-				local BuildPlan = require("Agent.Tool.BuildPlan") -- 3313
-				local project = getProjectDirFromFile(Path(path, "__dora_project_root_search__.lua")) -- 3314
-				do -- 3315
-					local _exp_0 = req.body.mode -- 3315
-					if "editor" == _exp_0 then -- 3316
-						if not (relativeToRoot(path, Content.writablePath) or relativeToRoot(path, Content.assetPath)) then -- 3317
-							return invalidArguments -- 3317
-						end -- 3317
-						return { -- 3318
-							success = true, -- 3318
-							units = BuildPlan.planDirectoryBuild(path, project, nil, extentionLevels, req.body.singleProject == true) -- 3318
-						} -- 3318
-					elseif "cli" == _exp_0 then -- 3319
-						return { -- 3320
-							success = true, -- 3320
-							units = BuildPlan.planDirectoryBuild(path, project, { -- 3320
-								"!**/API/**", -- 3320
-								"!**/build/**", -- 3320
-								"!**/dist/**", -- 3320
-								"!**/target/**", -- 3320
-								"!**/vendor/**" -- 3320
-							}) -- 3320
-						} -- 3320
-					end -- 3315
-				end -- 3315
-				return { -- 3321
-					success = true, -- 3321
-					units = BuildPlan.planDirectoryBuild(path, project) -- 3321
-				} -- 3321
-			end -- 3311
-		end -- 3311
-	end -- 3311
-	return invalidArguments -- 3310
-end) -- 3310
-HttpServer:postSchedule("/godot/project", function(req) -- 3324
-	do -- 3325
-		local _type_0 = type(req) -- 3325
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3325
-		if _tab_0 then -- 3325
-			local path -- 3325
-			do -- 3325
-				local _obj_0 = req.body -- 3325
-				local _type_1 = type(_obj_0) -- 3325
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3325
-					path = _obj_0.path -- 3325
-				end -- 3325
-			end -- 3325
-			if path ~= nil then -- 3325
-				if not (type(path) == "string" and Content:isAbsolutePath(path)) then -- 3326
-					return invalidArguments -- 3326
-				end -- 3326
-				local releaseAgent = AgentHost.acquire() -- 3327
-				local _ <close> = setmetatable({ }, { -- 3328
-					__close = function() -- 3328
-						return releaseAgent() -- 3328
-					end -- 3328
-				}) -- 3328
-				local GodotBuild = require("Agent.Tool.GodotBuild") -- 3329
-				local project = GodotBuild.findGodotProject(Content.writablePath, path) or GodotBuild.findGodotProject(Content.assetPath, path) -- 3330
-				if not project then -- 3331
-					return { -- 3331
-						success = true, -- 3331
-						found = false -- 3331
-					} -- 3331
+		typescriptCompiler = { -- 3268
+			webIDEReady = webIDECompilerReady, -- 3268
+			webIDEGeneration = webIDEConnectionGeneration, -- 3269
+			embeddedSupported = supportsCompilerWebView(), -- 3270
+			embeddedRequested = compilerRequested, -- 3271
+			embeddedReady = compilerReady, -- 3272
+			users = compilerUsers, -- 3273
+			queuedJobs = #compilerJobs, -- 3274
+			failure = compilerFailure -- 3275
+		}, -- 3267
+		assetPath = Content.assetPath, -- 3276
+		writablePath = Content.writablePath, -- 3277
+		appPath = Content.appPath, -- 3278
+		waTemplateReady = waTemplateReady, -- 3279
+		running = running -- 3280
+	} -- 3254
+end -- 3249
+HttpServer:post("/status", function() -- 3283
+	return getServerStatus() -- 3284
+end) -- 3283
+HttpServer:postSchedule("/doctor/fix", function(req) -- 3286
+	do -- 3287
+		local _type_0 = type(req) -- 3287
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3287
+		if _tab_0 then -- 3287
+			local openWebIDE -- 3287
+			do -- 3287
+				local _obj_0 = req.body -- 3287
+				local _type_1 = type(_obj_0) -- 3287
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3287
+					openWebIDE = _obj_0.openWebIDE -- 3287
+				end -- 3287
+			end -- 3287
+			if openWebIDE ~= nil then -- 3287
+				if not openWebIDE then -- 3288
+					return { -- 3289
+						success = false, -- 3289
+						message = "nothing to fix" -- 3289
+					} -- 3289
+				end -- 3288
+				local status = getServerStatus() -- 3290
+				if status.webIDEConnected then -- 3291
+					return { -- 3292
+						success = true, -- 3292
+						fixed = false, -- 3292
+						message = "Web IDE already connected.", -- 3292
+						status = status -- 3292
+					} -- 3292
+				end -- 3291
+				local waitSeconds = math.max(0, math.min(10, tonumber(req.body.waitSeconds) or 3)) -- 3293
+				if waitSeconds > 0 then -- 3294
+					local deadline = os.time() + waitSeconds -- 3295
+					repeat -- 3296
+						sleep(0.2) -- 3297
+						status = getServerStatus() -- 3298
+						if status.webIDEConnected then -- 3299
+							return { -- 3300
+								success = true, -- 3300
+								fixed = false, -- 3300
+								reconnected = true, -- 3300
+								message = "Web IDE reconnected.", -- 3300
+								status = status -- 3300
+							} -- 3300
+						end -- 3299
+					until os.time() >= deadline -- 3296
+				end -- 3294
+				if not isDesktopPlatform() then -- 3302
+					return { -- 3303
+						success = false, -- 3303
+						message = "opening Web IDE is only supported on desktop platforms", -- 3303
+						status = status -- 3303
+					} -- 3303
+				end -- 3302
+				local url = "http://localhost:8866" -- 3304
+				App:openURL(url) -- 3305
+				status.openedURL = url -- 3306
+				return { -- 3307
+					success = true, -- 3307
+					fixed = true, -- 3307
+					message = "Opened Web IDE in the local browser.", -- 3307
+					url = url, -- 3307
+					status = status -- 3307
+				} -- 3307
+			end -- 3287
+		end -- 3287
+	end -- 3287
+	return { -- 3286
+		success = false, -- 3286
+		message = "invalid call" -- 3286
+	} -- 3286
+end) -- 3286
+local status = { } -- 3309
+_module_0 = status -- 3310
+status.transpileTSFile = transpileTSFile -- 3312
+status.buildTypeScriptFiles = buildTypeScriptFiles -- 3313
+HttpServer:post("/build/plan", function(req) -- 3315
+	do -- 3316
+		local _type_0 = type(req) -- 3316
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3316
+		if _tab_0 then -- 3316
+			local path -- 3316
+			do -- 3316
+				local _obj_0 = req.body -- 3316
+				local _type_1 = type(_obj_0) -- 3316
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3316
+					path = _obj_0.path -- 3316
+				end -- 3316
+			end -- 3316
+			if path ~= nil then -- 3316
+				if not (type(path) == "string" and Content:isAbsolutePath(path) and Content:isdir(path)) then -- 3317
+					return invalidArguments -- 3317
+				end -- 3317
+				local BuildPlan = require("Agent.Tool.BuildPlan") -- 3318
+				local project = getProjectDirFromFile(Path(path, "__dora_project_root_search__.lua")) -- 3319
+				do -- 3320
+					local _exp_0 = req.body.mode -- 3320
+					if "editor" == _exp_0 then -- 3321
+						if not (relativeToRoot(path, Content.writablePath) or relativeToRoot(path, Content.assetPath)) then -- 3322
+							return invalidArguments -- 3322
+						end -- 3322
+						return { -- 3323
+							success = true, -- 3323
+							units = BuildPlan.planDirectoryBuild(path, project, nil, extentionLevels, req.body.singleProject == true) -- 3323
+						} -- 3323
+					elseif "cli" == _exp_0 then -- 3324
+						return { -- 3325
+							success = true, -- 3325
+							units = BuildPlan.planDirectoryBuild(path, project, { -- 3325
+								"!**/API/**", -- 3325
+								"!**/build/**", -- 3325
+								"!**/dist/**", -- 3325
+								"!**/target/**", -- 3325
+								"!**/vendor/**" -- 3325
+							}) -- 3325
+						} -- 3325
+					end -- 3320
+				end -- 3320
+				return { -- 3326
+					success = true, -- 3326
+					units = BuildPlan.planDirectoryBuild(path, project) -- 3326
+				} -- 3326
+			end -- 3316
+		end -- 3316
+	end -- 3316
+	return invalidArguments -- 3315
+end) -- 3315
+HttpServer:postSchedule("/godot/project", function(req) -- 3329
+	do -- 3330
+		local _type_0 = type(req) -- 3330
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3330
+		if _tab_0 then -- 3330
+			local path -- 3330
+			do -- 3330
+				local _obj_0 = req.body -- 3330
+				local _type_1 = type(_obj_0) -- 3330
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3330
+					path = _obj_0.path -- 3330
+				end -- 3330
+			end -- 3330
+			if path ~= nil then -- 3330
+				if not (type(path) == "string" and Content:isAbsolutePath(path)) then -- 3331
+					return invalidArguments -- 3331
 				end -- 3331
-				if not (req.body.build == true) then -- 3332
-					return { -- 3332
-						success = true, -- 3332
-						found = true, -- 3332
-						projectRoot = project -- 3332
-					} -- 3332
-				end -- 3332
-				local result -- 3333
-				local promise = GodotBuild.buildGodotProject(project) -- 3334
-				local onFulfilled -- 3335
-				onFulfilled = function(_, value) -- 3335
-					result = value -- 3336
-				end -- 3335
-				local onRejected -- 3337
-				onRejected = function(_, err) -- 3337
-					result = { -- 3338
-						success = false, -- 3338
-						message = tostring(err) -- 3338
-					} -- 3338
+				local releaseAgent = AgentHost.acquire() -- 3332
+				local _ <close> = setmetatable({ }, { -- 3333
+					__close = function() -- 3333
+						return releaseAgent() -- 3333
+					end -- 3333
+				}) -- 3333
+				local GodotBuild = require("Agent.Tool.GodotBuild") -- 3334
+				local project = GodotBuild.findGodotProject(Content.writablePath, path) or GodotBuild.findGodotProject(Content.assetPath, path) -- 3335
+				if not project then -- 3336
+					return { -- 3336
+						success = true, -- 3336
+						found = false -- 3336
+					} -- 3336
+				end -- 3336
+				if not (req.body.build == true) then -- 3337
+					return { -- 3337
+						success = true, -- 3337
+						found = true, -- 3337
+						projectRoot = project -- 3337
+					} -- 3337
 				end -- 3337
-				promise["then"](promise, onFulfilled, onRejected) -- 3339
-				wait(function() -- 3340
-					return result ~= nil -- 3340
-				end) -- 3340
-				result.found = true -- 3341
-				result.projectRoot = project -- 3342
-				return result -- 3343
-			end -- 3325
-		end -- 3325
-	end -- 3325
-	return invalidArguments -- 3324
-end) -- 3324
-status.buildAsync = function(path, projectRoot) -- 3345
-	if projectRoot == nil then -- 3345
-		projectRoot = nil -- 3345
-	end -- 3345
-	if not Content:exist(path) then -- 3346
-		return { -- 3347
-			success = false, -- 3347
-			file = path, -- 3347
-			message = "file not existed" -- 3347
-		} -- 3347
-	end -- 3346
-	do -- 3348
-		local _exp_0 = Path:getExt(path) -- 3348
-		if "tl" == _exp_0 or "yue" == _exp_0 or "xml" == _exp_0 then -- 3348
-			if '' == Path:getExt(Path:getName(path)) then -- 3349
-				local content = Content:loadAsync(path) -- 3350
-				if content then -- 3350
-					local resultCodes, err = compileFileAsync(path, content, projectRoot) -- 3351
-					if resultCodes then -- 3352
-						return { -- 3353
-							success = true, -- 3353
-							file = path -- 3353
-						} -- 3353
-					else -- 3355
-						return { -- 3355
-							success = false, -- 3355
-							file = path, -- 3355
-							message = err -- 3355
-						} -- 3355
-					end -- 3352
-				end -- 3350
-			end -- 3349
-		elseif "lua" == _exp_0 then -- 3356
-			local content = Content:loadAsync(path) -- 3357
-			if content then -- 3357
-				do -- 3358
-					local isTIC80 = CheckTIC80Code(content) -- 3358
-					if isTIC80 then -- 3358
-						content = content:gsub("^%-%-[ \t]*tic80[ \t]*", "require(\"tic80\")") -- 3359
-					end -- 3358
-				end -- 3358
-				local success, info -- 3360
-				do -- 3360
-					local _obj_0 = luaCheck(path, content) -- 3360
-					success, info = _obj_0.success, _obj_0.info -- 3360
-				end -- 3360
-				if success then -- 3361
-					return { -- 3362
-						success = true, -- 3362
-						file = path -- 3362
-					} -- 3362
-				elseif info and #info > 0 then -- 3363
-					local messages = { } -- 3364
-					for _index_0 = 1, #info do -- 3365
-						local _des_0 = info[_index_0] -- 3365
-						local _type, _file, line, column, message = _des_0[1], _des_0[2], _des_0[3], _des_0[4], _des_0[5] -- 3365
-						local lineText = "" -- 3366
-						if line then -- 3367
-							local currentLine = 1 -- 3368
-							for text in content:gmatch("([^\r\n]*)\r?\n?") do -- 3369
-								if currentLine == line then -- 3370
-									lineText = text -- 3371
-									break -- 3372
-								end -- 3370
-								currentLine = currentLine + 1 -- 3373
-							end -- 3369
-						end -- 3367
-						if line then -- 3374
-							messages[#messages + 1] = "line " .. tostring(line) .. ", col " .. tostring(column) .. ": " .. tostring(lineText) .. "\nerror: " .. tostring(message) -- 3375
-						else -- 3377
-							messages[#messages + 1] = message -- 3377
-						end -- 3374
-					end -- 3365
-					return { -- 3378
-						success = false, -- 3378
-						file = path, -- 3378
-						message = table.concat(messages, "\n") -- 3378
-					} -- 3378
-				else -- 3380
-					return { -- 3380
-						success = false, -- 3380
-						file = path, -- 3380
-						message = "lua check failed" -- 3380
-					} -- 3380
-				end -- 3361
-			end -- 3357
-		elseif "yarn" == _exp_0 then -- 3381
-			local content = Content:loadAsync(path) -- 3382
-			if content then -- 3382
-				local res, _, err = yarncompile(content, true) -- 3383
-				if res then -- 3383
-					return { -- 3384
-						success = true, -- 3384
-						file = path -- 3384
-					} -- 3384
-				else -- 3386
-					local message, line, column, node = err[1], err[2], err[3], err[4] -- 3386
-					local lineText = "" -- 3387
-					if line then -- 3388
-						local currentLine = 1 -- 3389
-						for text in content:gmatch("([^\r\n]*)\r?\n?") do -- 3390
-							if currentLine == line then -- 3391
-								lineText = text -- 3392
-								break -- 3393
-							end -- 3391
-							currentLine = currentLine + 1 -- 3394
-						end -- 3390
-					end -- 3388
-					if node ~= "" then -- 3395
-						node = "node: " .. tostring(node) .. ", " -- 3396
-					else -- 3397
-						node = "" -- 3397
-					end -- 3395
-					message = tostring(node) .. "line " .. tostring(line) .. ", col " .. tostring(column) .. ": " .. tostring(lineText) .. "\nerror: " .. tostring(message) -- 3398
-					return { -- 3399
-						success = false, -- 3399
-						file = path, -- 3399
-						message = message -- 3399
-					} -- 3399
-				end -- 3383
-			end -- 3382
-		end -- 3348
-	end -- 3348
-	return { -- 3400
-		success = false, -- 3400
-		file = path, -- 3400
-		message = "invalid file to build" -- 3400
-	} -- 3400
-end -- 3345
-HttpServer:postSchedule("/git/commit-files", function(req) -- 3402
-	do -- 3403
-		local _type_0 = type(req) -- 3403
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3403
-		if _tab_0 then -- 3403
-			local body = req.body -- 3403
-			if body ~= nil then -- 3403
-				local repoPath, commit = body.repoPath, body.commit -- 3404
-				if gitInvalidRepoPath(repoPath) then -- 3405
-					return { -- 3405
-						success = false, -- 3405
-						message = "invalid repoPath" -- 3405
-					} -- 3405
-				end -- 3405
-				if not (type(commit) == "string" and commit:match("^[0-9a-fA-F]+$")) then -- 3406
-					return { -- 3406
-						success = false, -- 3406
-						message = "invalid commit" -- 3406
-					} -- 3406
-				end -- 3406
-				local res = gitRunSync(repoPath, "log --changed-files " .. tostring(gitQuote(commit)), nil, 10) -- 3407
-				if not res.success then -- 3408
-					return res -- 3408
-				end -- 3408
-				return { -- 3409
-					success = true, -- 3409
-					status = res.status, -- 3409
-					data = res.status and res.status.data -- 3409
-				} -- 3409
-			end -- 3403
-		end -- 3403
-	end -- 3403
-	return invalidArguments -- 3402
-end) -- 3402
-Director.systemScheduler:schedule(once(function() -- 3413
-	local doraWeb = Path(Content.assetPath, "www", "index.html") -- 3414
-	local doraReady = Path(Content.appPath, ".www", "dora-ready") -- 3415
-	if Content:exist(doraWeb) or Content:exist(doraWeb .. ".gz") then -- 3416
-		local storedAsset -- 3419
-		storedAsset = function(file) -- 3419
-			if Content:exist(file) then -- 3420
-				return Content:load(file) -- 3421
-			elseif Content:exist(file .. ".gz") then -- 3422
-				return Content:load(file .. ".gz") -- 3423
-			else -- 3424
-				return "" -- 3424
-			end -- 3420
-		end -- 3419
-		local heavyAssets = Path(Content.assetPath, "www", "heavy-assets.json") -- 3425
-		local runtimeIndex = Path(Content.assetPath, "www", "web-player", "runtime.json") -- 3426
-		local compilerIndex = Path(Content.assetPath, "www", "compiler.html") -- 3427
-		local manifest = Path(Content.assetPath, "www", "precompressed-assets.json") -- 3428
-		local readyContent = table.concat({ -- 3430
-			App.version, -- 3430
-			storedAsset(doraWeb), -- 3431
-			storedAsset(heavyAssets), -- 3432
-			storedAsset(runtimeIndex), -- 3433
-			storedAsset(compilerIndex), -- 3434
-			storedAsset(manifest) -- 3435
-		}, "\n") -- 3429
-		local needReload -- 3437
-		if Content:exist(doraReady) then -- 3437
-			needReload = readyContent ~= Content:load(doraReady) -- 3438
-		else -- 3439
-			needReload = true -- 3439
-		end -- 3437
-		if needReload then -- 3440
-			Content:remove(Path(Content.appPath, ".www")) -- 3441
-			Content:copyAsync(Path(Content.assetPath, "www"), Path(Content.appPath, ".www")) -- 3442
-			Content:save(doraReady, readyContent) -- 3446
-			print("Dora Dora is ready!") -- 3447
-		end -- 3440
-	end -- 3416
-	if App.platform == "Emscripten" then -- 3448
-		status.url = nil -- 3449
-		return print("HttpServer is unavailable in the browser; use the hosting web server.") -- 3450
-	end -- 3448
-	HttpServer:clearStaticCacheControls() -- 3451
-	HttpServer:setStaticCacheControl("no-cache") -- 3452
-	HttpServer:addStaticCacheControl("^/((assets|monacoeditorwork)/.*|typescript)-[A-Za-z0-9_-]{8,}[.][^/]+$", "public, max-age=31536000, immutable") -- 3453
-	if HttpServer:start(8866) then -- 3457
-		local localIP = HttpServer.localIP -- 3458
-		if localIP == "" then -- 3459
-			localIP = "localhost" -- 3459
-		end -- 3459
-		status.url = "http://" .. tostring(localIP) .. ":8866" -- 3460
-		return HttpServer:startWS(8868) -- 3461
-	else -- 3463
-		status.url = nil -- 3463
-		return print("8866 Port not available!") -- 3464
-	end -- 3457
-end)) -- 3413
-nativeExportFormats = function(root, cli) -- 3466
-	if App.platform == "Web" then -- 3467
-		return nil -- 3467
-	end -- 3467
-	root = Path(root, "") -- 3468
-	local relative = relativeToRoot(root, Content.writablePath) -- 3469
-	if relative == "" then -- 3470
-		return nil -- 3471
-	end -- 3470
-	if relative then -- 3472
-		for part in relative:gmatch("[^/\\]+") do -- 3474
-			if part:sub(1, 1) == "." then -- 3475
-				return nil -- 3475
-			end -- 3475
-		end -- 3474
-	elseif not cli then -- 3476
-		return nil -- 3477
+				local result -- 3338
+				local promise = GodotBuild.buildGodotProject(project) -- 3339
+				local onFulfilled -- 3340
+				onFulfilled = function(_, value) -- 3340
+					result = value -- 3341
+				end -- 3340
+				local onRejected -- 3342
+				onRejected = function(_, err) -- 3342
+					result = { -- 3343
+						success = false, -- 3343
+						message = tostring(err) -- 3343
+					} -- 3343
+				end -- 3342
+				promise["then"](promise, onFulfilled, onRejected) -- 3344
+				wait(function() -- 3345
+					return result ~= nil -- 3345
+				end) -- 3345
+				result.found = true -- 3346
+				result.projectRoot = project -- 3347
+				return result -- 3348
+			end -- 3330
+		end -- 3330
+	end -- 3330
+	return invalidArguments -- 3329
+end) -- 3329
+status.buildAsync = function(path, projectRoot) -- 3350
+	if projectRoot == nil then -- 3350
+		projectRoot = nil -- 3350
+	end -- 3350
+	if not Content:exist(path) then -- 3351
+		return { -- 3352
+			success = false, -- 3352
+			file = path, -- 3352
+			message = "file not existed" -- 3352
+		} -- 3352
+	end -- 3351
+	do -- 3353
+		local _exp_0 = Path:getExt(path) -- 3353
+		if "tl" == _exp_0 or "yue" == _exp_0 or "xml" == _exp_0 then -- 3353
+			if '' == Path:getExt(Path:getName(path)) then -- 3354
+				local content = Content:loadAsync(path) -- 3355
+				if content then -- 3355
+					local resultCodes, err = compileFileAsync(path, content, projectRoot) -- 3356
+					if resultCodes then -- 3357
+						return { -- 3358
+							success = true, -- 3358
+							file = path -- 3358
+						} -- 3358
+					else -- 3360
+						return { -- 3360
+							success = false, -- 3360
+							file = path, -- 3360
+							message = err -- 3360
+						} -- 3360
+					end -- 3357
+				end -- 3355
+			end -- 3354
+		elseif "lua" == _exp_0 then -- 3361
+			local content = Content:loadAsync(path) -- 3362
+			if content then -- 3362
+				do -- 3363
+					local isTIC80 = CheckTIC80Code(content) -- 3363
+					if isTIC80 then -- 3363
+						content = content:gsub("^%-%-[ \t]*tic80[ \t]*", "require(\"tic80\")") -- 3364
+					end -- 3363
+				end -- 3363
+				local success, info -- 3365
+				do -- 3365
+					local _obj_0 = luaCheck(path, content) -- 3365
+					success, info = _obj_0.success, _obj_0.info -- 3365
+				end -- 3365
+				if success then -- 3366
+					return { -- 3367
+						success = true, -- 3367
+						file = path -- 3367
+					} -- 3367
+				elseif info and #info > 0 then -- 3368
+					local messages = { } -- 3369
+					for _index_0 = 1, #info do -- 3370
+						local _des_0 = info[_index_0] -- 3370
+						local _type, _file, line, column, message = _des_0[1], _des_0[2], _des_0[3], _des_0[4], _des_0[5] -- 3370
+						local lineText = "" -- 3371
+						if line then -- 3372
+							local currentLine = 1 -- 3373
+							for text in content:gmatch("([^\r\n]*)\r?\n?") do -- 3374
+								if currentLine == line then -- 3375
+									lineText = text -- 3376
+									break -- 3377
+								end -- 3375
+								currentLine = currentLine + 1 -- 3378
+							end -- 3374
+						end -- 3372
+						if line then -- 3379
+							messages[#messages + 1] = "line " .. tostring(line) .. ", col " .. tostring(column) .. ": " .. tostring(lineText) .. "\nerror: " .. tostring(message) -- 3380
+						else -- 3382
+							messages[#messages + 1] = message -- 3382
+						end -- 3379
+					end -- 3370
+					return { -- 3383
+						success = false, -- 3383
+						file = path, -- 3383
+						message = table.concat(messages, "\n") -- 3383
+					} -- 3383
+				else -- 3385
+					return { -- 3385
+						success = false, -- 3385
+						file = path, -- 3385
+						message = "lua check failed" -- 3385
+					} -- 3385
+				end -- 3366
+			end -- 3362
+		elseif "yarn" == _exp_0 then -- 3386
+			local content = Content:loadAsync(path) -- 3387
+			if content then -- 3387
+				local res, _, err = yarncompile(content, true) -- 3388
+				if res then -- 3388
+					return { -- 3389
+						success = true, -- 3389
+						file = path -- 3389
+					} -- 3389
+				else -- 3391
+					local message, line, column, node = err[1], err[2], err[3], err[4] -- 3391
+					local lineText = "" -- 3392
+					if line then -- 3393
+						local currentLine = 1 -- 3394
+						for text in content:gmatch("([^\r\n]*)\r?\n?") do -- 3395
+							if currentLine == line then -- 3396
+								lineText = text -- 3397
+								break -- 3398
+							end -- 3396
+							currentLine = currentLine + 1 -- 3399
+						end -- 3395
+					end -- 3393
+					if node ~= "" then -- 3400
+						node = "node: " .. tostring(node) .. ", " -- 3401
+					else -- 3402
+						node = "" -- 3402
+					end -- 3400
+					message = tostring(node) .. "line " .. tostring(line) .. ", col " .. tostring(column) .. ": " .. tostring(lineText) .. "\nerror: " .. tostring(message) -- 3403
+					return { -- 3404
+						success = false, -- 3404
+						file = path, -- 3404
+						message = message -- 3404
+					} -- 3404
+				end -- 3388
+			end -- 3387
+		end -- 3353
+	end -- 3353
+	return { -- 3405
+		success = false, -- 3405
+		file = path, -- 3405
+		message = "invalid file to build" -- 3405
+	} -- 3405
+end -- 3350
+HttpServer:postSchedule("/git/commit-files", function(req) -- 3407
+	do -- 3408
+		local _type_0 = type(req) -- 3408
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3408
+		if _tab_0 then -- 3408
+			local body = req.body -- 3408
+			if body ~= nil then -- 3408
+				local repoPath, commit = body.repoPath, body.commit -- 3409
+				if gitInvalidRepoPath(repoPath) then -- 3410
+					return { -- 3410
+						success = false, -- 3410
+						message = "invalid repoPath" -- 3410
+					} -- 3410
+				end -- 3410
+				if not (type(commit) == "string" and commit:match("^[0-9a-fA-F]+$")) then -- 3411
+					return { -- 3411
+						success = false, -- 3411
+						message = "invalid commit" -- 3411
+					} -- 3411
+				end -- 3411
+				local res = gitRunSync(repoPath, "log --changed-files " .. tostring(gitQuote(commit)), nil, 10) -- 3412
+				if not res.success then -- 3413
+					return res -- 3413
+				end -- 3413
+				return { -- 3414
+					success = true, -- 3414
+					status = res.status, -- 3414
+					data = res.status and res.status.data -- 3414
+				} -- 3414
+			end -- 3408
+		end -- 3408
+	end -- 3408
+	return invalidArguments -- 3407
+end) -- 3407
+Director.systemScheduler:schedule(once(function() -- 3418
+	local doraWeb = Path(Content.assetPath, "www", "index.html") -- 3419
+	local doraReady = Path(Content.appPath, ".www", "dora-ready") -- 3420
+	if Content:exist(doraWeb) or Content:exist(doraWeb .. ".gz") then -- 3421
+		local storedAsset -- 3424
+		storedAsset = function(file) -- 3424
+			if Content:exist(file) then -- 3425
+				return Content:load(file) -- 3426
+			elseif Content:exist(file .. ".gz") then -- 3427
+				return Content:load(file .. ".gz") -- 3428
+			else -- 3429
+				return "" -- 3429
+			end -- 3425
+		end -- 3424
+		local heavyAssets = Path(Content.assetPath, "www", "heavy-assets.json") -- 3430
+		local runtimeIndex = Path(Content.assetPath, "www", "web-player", "runtime.json") -- 3431
+		local compilerIndex = Path(Content.assetPath, "www", "compiler.html") -- 3432
+		local manifest = Path(Content.assetPath, "www", "precompressed-assets.json") -- 3433
+		local readyContent = table.concat({ -- 3435
+			App.version, -- 3435
+			storedAsset(doraWeb), -- 3436
+			storedAsset(heavyAssets), -- 3437
+			storedAsset(runtimeIndex), -- 3438
+			storedAsset(compilerIndex), -- 3439
+			storedAsset(manifest) -- 3440
+		}, "\n") -- 3434
+		local needReload -- 3442
+		if Content:exist(doraReady) then -- 3442
+			needReload = readyContent ~= Content:load(doraReady) -- 3443
+		else -- 3444
+			needReload = true -- 3444
+		end -- 3442
+		if needReload then -- 3445
+			Content:remove(Path(Content.appPath, ".www")) -- 3446
+			Content:copyAsync(Path(Content.assetPath, "www"), Path(Content.appPath, ".www")) -- 3447
+			Content:save(doraReady, readyContent) -- 3451
+			print("Dora Dora is ready!") -- 3452
+		end -- 3445
+	end -- 3421
+	if App.platform == "Emscripten" then -- 3453
+		status.url = nil -- 3454
+		return print("HttpServer is unavailable in the browser; use the hosting web server.") -- 3455
+	end -- 3453
+	HttpServer:clearStaticCacheControls() -- 3456
+	HttpServer:setStaticCacheControl("no-cache") -- 3457
+	HttpServer:addStaticCacheControl("^/((assets|monacoeditorwork)/.*|typescript)-[A-Za-z0-9_-]{8,}[.][^/]+$", "public, max-age=31536000, immutable") -- 3458
+	if HttpServer:start(8866) then -- 3462
+		local localIP = HttpServer.localIP -- 3463
+		if localIP == "" then -- 3464
+			localIP = "localhost" -- 3464
+		end -- 3464
+		status.url = "http://" .. tostring(localIP) .. ":8866" -- 3465
+		return HttpServer:startWS(8868) -- 3466
+	else -- 3468
+		status.url = nil -- 3468
+		return print("8866 Port not available!") -- 3469
+	end -- 3462
+end)) -- 3418
+nativeExportFormats = function(root, cli) -- 3471
+	if App.platform == "Web" then -- 3472
+		return nil -- 3472
 	end -- 3472
-	return { -- 3478
-		"windows", -- 3478
-		"android" -- 3478
-	} -- 3478
-end -- 3466
-nativeExportInfo = function(projectRoot) -- 3480
-	local formats = nativeExportFormats(projectRoot) -- 3481
-	local legacy -- 3482
-	if formats then -- 3482
-		local _exp_0 = App.platform -- 3483
-		if "Windows" == _exp_0 then -- 3484
-			legacy = "windows" -- 3484
-		elseif "Android" == _exp_0 then -- 3485
-			legacy = "android" -- 3485
-		end -- 3483
-	end -- 3482
-	return { -- 3486
-		success = true, -- 3486
-		found = true, -- 3486
-		projectRoot = projectRoot, -- 3486
-		title = Path:getFilename(projectRoot), -- 3486
-		nativeExports = formats, -- 3486
-		nativeExport = legacy, -- 3486
-		androidExportOnDevice = App.platform == "Android" -- 3486
-	} -- 3486
-end -- 3480
-local nativeExporting = false -- 3489
-local exportTemplateJobs = { } -- 3490
-local _anon_func_19 = function(format, formats) -- 3497
-	for _index_0 = 1, #formats do -- 3497
-		if formats[_index_0] == format then -- 3497
-			return true -- 3497
-		end -- 3497
-	end -- 3497
-	return false -- 3497
-end -- 3497
-local _anon_func_20 = function() -- 3499
-	local _val_0 = App.platform -- 3499
-	return "macOS" == _val_0 or "Windows" == _val_0 or "Linux" == _val_0 or "iOS" == _val_0 -- 3499
-end -- 3499
-local _anon_func_21 = function(file) -- 3509
-	local _val_0 = Path:getExt(file) -- 3509
-	return "lua" == _val_0 or "yue" == _val_0 or "tl" == _val_0 or "xml" == _val_0 or "wasm" == _val_0 -- 3509
-end -- 3509
-local exportGame -- 3492
-exportGame = function(req, signing, job) -- 3492
-	do -- 3493
-		local _type_0 = type(req) -- 3493
-		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3493
-		if _tab_0 then -- 3493
-			local path -- 3493
-			do -- 3493
-				local _obj_0 = req.body -- 3493
-				local _type_1 = type(_obj_0) -- 3493
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3493
-					path = _obj_0.path -- 3493
-				end -- 3493
-			end -- 3493
-			local format -- 3493
-			do -- 3493
-				local _obj_0 = req.body -- 3493
-				local _type_1 = type(_obj_0) -- 3493
-				if "table" == _type_1 or "userdata" == _type_1 then -- 3493
-					format = _obj_0.format -- 3493
-				end -- 3493
-			end -- 3493
-			if path ~= nil and format ~= nil then -- 3493
-				if not (type(path) == "string" and Content:isAbsolutePath(path)) then -- 3494
-					return invalidArguments -- 3494
-				end -- 3494
-				local formats = nativeExportFormats(path, req.localAccess == true and req.body.mode == "cli") -- 3495
-				local web -- 3496
-				web = ("html" == format or "http" == format) -- 3496
-				if not (formats and (web or (#formats > 0 and _anon_func_19(format, formats))) and isProjectRootDir(path)) then -- 3497
-					return invalidArguments -- 3497
-				end -- 3497
-				if signing then -- 3498
-					if not (format == "android" and _anon_func_20()) then -- 3499
-						return invalidArguments -- 3499
-					end -- 3499
-					local android = req.body.android -- 3500
-					if not (type(android) == "table" and type(android.game) == "table") then -- 3501
-						return invalidArguments -- 3501
-					end -- 3501
-					if not (type(android.password) == "string" and #android.password > 0 and #android.password <= 1024) then -- 3502
-						return invalidArguments -- 3502
-					end -- 3502
-					if android.key ~= nil and (type(android.key) ~= "string" or #android.key > 1400000) then -- 3503
-						return invalidArguments -- 3503
-					end -- 3503
-				elseif format == "android" and App.platform ~= "Android" then -- 3504
-					return { -- 3505
-						success = false, -- 3505
-						message = "Use the local APK signing endpoint" -- 3505
-					} -- 3505
+	root = Path(root, "") -- 3473
+	local relative = relativeToRoot(root, Content.writablePath) -- 3474
+	if relative == "" then -- 3475
+		return nil -- 3476
+	end -- 3475
+	if relative then -- 3477
+		for part in relative:gmatch("[^/\\]+") do -- 3479
+			if part:sub(1, 1) == "." then -- 3480
+				return nil -- 3480
+			end -- 3480
+		end -- 3479
+	elseif not cli then -- 3481
+		return nil -- 3482
+	end -- 3477
+	return { -- 3483
+		"windows", -- 3483
+		"android" -- 3483
+	} -- 3483
+end -- 3471
+nativeExportInfo = function(projectRoot) -- 3485
+	local formats = nativeExportFormats(projectRoot) -- 3486
+	local legacy -- 3487
+	if formats then -- 3487
+		local _exp_0 = App.platform -- 3488
+		if "Windows" == _exp_0 then -- 3489
+			legacy = "windows" -- 3489
+		elseif "Android" == _exp_0 then -- 3490
+			legacy = "android" -- 3490
+		end -- 3488
+	end -- 3487
+	return { -- 3491
+		success = true, -- 3491
+		found = true, -- 3491
+		projectRoot = projectRoot, -- 3491
+		title = Path:getFilename(projectRoot), -- 3491
+		nativeExports = formats, -- 3491
+		nativeExport = legacy, -- 3491
+		androidExportOnDevice = App.platform == "Android" -- 3491
+	} -- 3491
+end -- 3485
+local nativeExporting = false -- 3494
+local exportTemplateJobs = { } -- 3495
+local _anon_func_19 = function(format, formats) -- 3502
+	for _index_0 = 1, #formats do -- 3502
+		if formats[_index_0] == format then -- 3502
+			return true -- 3502
+		end -- 3502
+	end -- 3502
+	return false -- 3502
+end -- 3502
+local _anon_func_20 = function() -- 3504
+	local _val_0 = App.platform -- 3504
+	return "macOS" == _val_0 or "Windows" == _val_0 or "Linux" == _val_0 or "iOS" == _val_0 -- 3504
+end -- 3504
+local _anon_func_21 = function(file) -- 3514
+	local _val_0 = Path:getExt(file) -- 3514
+	return "lua" == _val_0 or "yue" == _val_0 or "tl" == _val_0 or "xml" == _val_0 or "wasm" == _val_0 -- 3514
+end -- 3514
+local exportGame -- 3497
+exportGame = function(req, signing, job) -- 3497
+	do -- 3498
+		local _type_0 = type(req) -- 3498
+		local _tab_0 = "table" == _type_0 or "userdata" == _type_0 -- 3498
+		if _tab_0 then -- 3498
+			local path -- 3498
+			do -- 3498
+				local _obj_0 = req.body -- 3498
+				local _type_1 = type(_obj_0) -- 3498
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3498
+					path = _obj_0.path -- 3498
 				end -- 3498
-				local zh = App.locale:match("^zh") -- 3506
-				local entry -- 3507
-				local _list_0 = Content:getFiles(path) -- 3508
-				for _index_0 = 1, #_list_0 do -- 3508
-					local file = _list_0[_index_0] -- 3508
-					if Path:getName(file):lower() == "init" and _anon_func_21(file) then -- 3509
-						entry = Path(path, Path:replaceExt(file, "")) -- 3510
-						break -- 3511
-					end -- 3509
-				end -- 3508
-				if not entry then -- 3512
-					return { -- 3513
-						success = false, -- 3513
-						message = zh and "请先在 IDE 中编译游戏" or "Build the game in the IDE first" -- 3513
-					} -- 3513
-				end -- 3512
-				local template -- 3514
-				if job then -- 3515
-					template = { -- 3517
-						chooseSource = function(target, message) -- 3517
-							job.target = target -- 3518
-							job.attempt = (job.attempt or 0) + 1 -- 3519
-							job.message = message -- 3520
-							job.source = nil -- 3521
-							job.progress = 0 -- 3522
-							local expires = App.runningTime + 180 -- 3523
-							wait(function() -- 3524
-								return job.source or job.canceled or App.runningTime >= expires -- 3524
-							end) -- 3524
-							if not (job.source or job.canceled) then -- 3525
-								error(zh and "选择下载源已超时，请重新导出。" or "Source selection timed out. Start the export again.", 0) -- 3526
-							end -- 3525
-							return job.source -- 3527
-						end, -- 3517
-						onProgress = function(status) -- 3528
-							job.progress = status.progress -- 3529
-							if status.progress >= 1 then -- 3530
-								job.target = nil -- 3530
+			end -- 3498
+			local format -- 3498
+			do -- 3498
+				local _obj_0 = req.body -- 3498
+				local _type_1 = type(_obj_0) -- 3498
+				if "table" == _type_1 or "userdata" == _type_1 then -- 3498
+					format = _obj_0.format -- 3498
+				end -- 3498
+			end -- 3498
+			if path ~= nil and format ~= nil then -- 3498
+				if not (type(path) == "string" and Content:isAbsolutePath(path)) then -- 3499
+					return invalidArguments -- 3499
+				end -- 3499
+				local formats = nativeExportFormats(path, req.localAccess == true and req.body.mode == "cli") -- 3500
+				local web -- 3501
+				web = ("html" == format or "http" == format) -- 3501
+				if not (formats and (web or (#formats > 0 and _anon_func_19(format, formats))) and isProjectRootDir(path)) then -- 3502
+					return invalidArguments -- 3502
+				end -- 3502
+				if signing then -- 3503
+					if not (format == "android" and _anon_func_20()) then -- 3504
+						return invalidArguments -- 3504
+					end -- 3504
+					local android = req.body.android -- 3505
+					if not (type(android) == "table" and type(android.game) == "table") then -- 3506
+						return invalidArguments -- 3506
+					end -- 3506
+					if not (type(android.password) == "string" and #android.password > 0 and #android.password <= 1024) then -- 3507
+						return invalidArguments -- 3507
+					end -- 3507
+					if android.key ~= nil and (type(android.key) ~= "string" or #android.key > 1400000) then -- 3508
+						return invalidArguments -- 3508
+					end -- 3508
+				elseif format == "android" and App.platform ~= "Android" then -- 3509
+					return { -- 3510
+						success = false, -- 3510
+						message = "Use the local APK signing endpoint" -- 3510
+					} -- 3510
+				end -- 3503
+				local zh = App.locale:match("^zh") -- 3511
+				local entry -- 3512
+				local _list_0 = Content:getFiles(path) -- 3513
+				for _index_0 = 1, #_list_0 do -- 3513
+					local file = _list_0[_index_0] -- 3513
+					if Path:getName(file):lower() == "init" and _anon_func_21(file) then -- 3514
+						entry = Path(path, Path:replaceExt(file, "")) -- 3515
+						break -- 3516
+					end -- 3514
+				end -- 3513
+				if not entry then -- 3517
+					return { -- 3518
+						success = false, -- 3518
+						message = zh and "请先在 IDE 中编译游戏" or "Build the game in the IDE first" -- 3518
+					} -- 3518
+				end -- 3517
+				local template -- 3519
+				if job then -- 3520
+					template = { -- 3522
+						chooseSource = function(target, message) -- 3522
+							job.target = target -- 3523
+							job.attempt = (job.attempt or 0) + 1 -- 3524
+							job.message = message -- 3525
+							job.source = nil -- 3526
+							job.progress = 0 -- 3527
+							local expires = App.runningTime + 180 -- 3528
+							wait(function() -- 3529
+								return job.source or job.canceled or App.runningTime >= expires -- 3529
+							end) -- 3529
+							if not (job.source or job.canceled) then -- 3530
+								error(zh and "选择下载源已超时，请重新导出。" or "Source selection timed out. Start the export again.", 0) -- 3531
 							end -- 3530
-						end -- 3528
-					} -- 3516
-				end -- 3515
-				local title = Path:getFilename(path) -- 3532
-				local exporter = require("Script.Dev.NativeGameExport") -- 3533
-				if format == "android" and not signing then -- 3534
-					local ok, result = pcall(exporter.exportAndroid, path, entry, title, template) -- 3535
-					if ok then -- 3536
-						return { -- 3536
-							success = true -- 3536
-						} -- 3536
-					end -- 3536
-					return { -- 3537
-						success = false, -- 3537
-						canceled = job and job.canceled, -- 3537
-						message = tostring(result) -- 3537
-					} -- 3537
-				end -- 3534
-				local newId = require("dora.new_game_id") -- 3538
-				local destination = Path(Content.writablePath, ".download", "native-" .. tostring(newId())) -- 3539
-				if not Content:mkdir(destination) then -- 3540
-					return { -- 3541
-						success = false, -- 3541
-						message = zh and "无法创建导出目录" or "Could not create the export directory" -- 3541
-					} -- 3541
-				end -- 3540
-				local ok, result = pcall(function() -- 3542
-					if format == "windows" then -- 3543
-						local archive = exporter.exportWindows(path, entry, title, destination, template) -- 3544
-						return { -- 3545
-							success = true, -- 3545
-							archive = archive -- 3545
-						} -- 3545
-					end -- 3543
-					local archive, signingKey = exporter.exportPackage(format, path, entry, destination, req.body.android, template) -- 3546
-					return { -- 3547
-						success = true, -- 3547
-						archive = archive, -- 3547
-						signingKey = signingKey -- 3547
-					} -- 3547
-				end) -- 3542
-				if ok then -- 3548
-					return result -- 3548
-				end -- 3548
-				Content:remove(destination) -- 3549
-				return { -- 3550
-					success = false, -- 3550
-					canceled = job and job.canceled, -- 3550
-					message = tostring(result) -- 3550
-				} -- 3550
-			end -- 3493
-		end -- 3493
-	end -- 3493
-	return invalidArguments -- 3551
-end -- 3492
-local releaseExportJob -- 3553
-releaseExportJob = function(job, removeArchive) -- 3553
-	exportTemplateJobs[job.id] = nil -- 3554
-	if removeArchive and job.result.archive then -- 3555
-		Content:remove(Path:getPath(job.result.archive)) -- 3556
-	end -- 3555
-	job.result = nil -- 3557
-end -- 3553
-local handleNativeExport -- 3559
-handleNativeExport = function(req, signing) -- 3559
-	if signing == nil then -- 3559
-		signing = false -- 3559
-	end -- 3559
-	local body = req.body -- 3560
-	if not (type(body) == "table") then -- 3561
-		return invalidArguments -- 3561
-	end -- 3561
-	local id = body.templateJob -- 3562
-	if id ~= nil then -- 3563
-		if not (type(id) == "string" and #id == 32 and id:match("^[0-9a-f]+$")) then -- 3564
-			return invalidArguments -- 3564
-		end -- 3564
-	end -- 3563
-	do -- 3565
-		local action = body.templateAction -- 3565
-		if action then -- 3565
-			local job = exportTemplateJobs[id] -- 3566
-			if not (job and job.signing == signing) then -- 3567
-				return invalidArguments -- 3567
-			end -- 3567
-			if action == "status" then -- 3568
-				local result = job.result -- 3569
-				if result then -- 3569
-					if body.retainResult == true then -- 3570
-						if not job.read then -- 3572
-							job.read = true -- 3573
-							job.expires = App.runningTime + 21 * 60 -- 3574
-						end -- 3572
-					else -- 3576
-						releaseExportJob(job, false) -- 3577
-					end -- 3570
-					return { -- 3578
-						success = true, -- 3578
-						result = result, -- 3578
-						retained = body.retainResult == true -- 3578
-					} -- 3578
-				end -- 3569
-			elseif action == "finish" then -- 3579
-				if not (job.result and job.read) then -- 3580
-					return invalidArguments -- 3580
-				end -- 3580
-				releaseExportJob(job, true) -- 3581
-				return { -- 3582
-					success = true -- 3582
-				} -- 3582
-			elseif action == "cancel" or ("AtomGit" == action or "GitHub" == action) then -- 3583
-				if not (job.target and not job.source and not job.canceled and not job.result) then -- 3584
-					return invalidArguments -- 3584
-				end -- 3584
-				if body.templateAttempt and body.templateAttempt ~= job.attempt then -- 3585
+							return job.source -- 3532
+						end, -- 3522
+						onProgress = function(status) -- 3533
+							job.progress = status.progress -- 3534
+							if status.progress >= 1 then -- 3535
+								job.target = nil -- 3535
+							end -- 3535
+						end -- 3533
+					} -- 3521
+				end -- 3520
+				local title = Path:getFilename(path) -- 3537
+				local exporter = require("Script.Dev.NativeGameExport") -- 3538
+				if format == "android" and not signing then -- 3539
+					local ok, result = pcall(exporter.exportAndroid, path, entry, title, template) -- 3540
+					if ok then -- 3541
+						return { -- 3541
+							success = true -- 3541
+						} -- 3541
+					end -- 3541
+					return { -- 3542
+						success = false, -- 3542
+						canceled = job and job.canceled, -- 3542
+						message = tostring(result) -- 3542
+					} -- 3542
+				end -- 3539
+				local newId = require("dora.new_game_id") -- 3543
+				local destination = Path(Content.writablePath, ".download", "native-" .. tostring(newId())) -- 3544
+				if not Content:mkdir(destination) then -- 3545
+					return { -- 3546
+						success = false, -- 3546
+						message = zh and "无法创建导出目录" or "Could not create the export directory" -- 3546
+					} -- 3546
+				end -- 3545
+				local ok, result = pcall(function() -- 3547
+					if format == "windows" then -- 3548
+						local archive = exporter.exportWindows(path, entry, title, destination, template) -- 3549
+						return { -- 3550
+							success = true, -- 3550
+							archive = archive -- 3550
+						} -- 3550
+					end -- 3548
+					local archive, signingKey = exporter.exportPackage(format, path, entry, destination, req.body.android, template) -- 3551
+					return { -- 3552
+						success = true, -- 3552
+						archive = archive, -- 3552
+						signingKey = signingKey -- 3552
+					} -- 3552
+				end) -- 3547
+				if ok then -- 3553
+					return result -- 3553
+				end -- 3553
+				Content:remove(destination) -- 3554
+				return { -- 3555
+					success = false, -- 3555
+					canceled = job and job.canceled, -- 3555
+					message = tostring(result) -- 3555
+				} -- 3555
+			end -- 3498
+		end -- 3498
+	end -- 3498
+	return invalidArguments -- 3556
+end -- 3497
+local releaseExportJob -- 3558
+releaseExportJob = function(job, removeArchive) -- 3558
+	exportTemplateJobs[job.id] = nil -- 3559
+	if removeArchive and job.result.archive then -- 3560
+		Content:remove(Path:getPath(job.result.archive)) -- 3561
+	end -- 3560
+	job.result = nil -- 3562
+end -- 3558
+local handleNativeExport -- 3564
+handleNativeExport = function(req, signing) -- 3564
+	if signing == nil then -- 3564
+		signing = false -- 3564
+	end -- 3564
+	local body = req.body -- 3565
+	if not (type(body) == "table") then -- 3566
+		return invalidArguments -- 3566
+	end -- 3566
+	local id = body.templateJob -- 3567
+	if id ~= nil then -- 3568
+		if not (type(id) == "string" and #id == 32 and id:match("^[0-9a-f]+$")) then -- 3569
+			return invalidArguments -- 3569
+		end -- 3569
+	end -- 3568
+	do -- 3570
+		local action = body.templateAction -- 3570
+		if action then -- 3570
+			local job = exportTemplateJobs[id] -- 3571
+			if not (job and job.signing == signing) then -- 3572
+				return invalidArguments -- 3572
+			end -- 3572
+			if action == "status" then -- 3573
+				local result = job.result -- 3574
+				if result then -- 3574
+					if body.retainResult == true then -- 3575
+						if not job.read then -- 3577
+							job.read = true -- 3578
+							job.expires = App.runningTime + 21 * 60 -- 3579
+						end -- 3577
+					else -- 3581
+						releaseExportJob(job, false) -- 3582
+					end -- 3575
+					return { -- 3583
+						success = true, -- 3583
+						result = result, -- 3583
+						retained = body.retainResult == true -- 3583
+					} -- 3583
+				end -- 3574
+			elseif action == "finish" then -- 3584
+				if not (job.result and job.read) then -- 3585
 					return invalidArguments -- 3585
 				end -- 3585
-				if action == "cancel" then -- 3586
-					job.canceled = true -- 3587
-				else -- 3589
-					job.source = action -- 3589
-					job.message = nil -- 3590
-				end -- 3586
-			else -- 3592
-				return invalidArguments -- 3592
-			end -- 3568
-			return { -- 3593
-				success = true, -- 3593
-				target = job.target, -- 3593
-				source = job.source, -- 3593
-				progress = job.progress, -- 3593
-				canceled = job.canceled, -- 3593
-				attempt = job.attempt, -- 3593
-				message = job.message -- 3593
-			} -- 3593
-		end -- 3565
-	end -- 3565
-	do -- 3594
-		local existing = exportTemplateJobs[id] -- 3594
-		if existing then -- 3594
-			if not (existing.signing == signing) then -- 3595
-				return invalidArguments -- 3595
-			end -- 3595
-			return { -- 3596
-				success = true, -- 3596
-				pending = true -- 3596
-			} -- 3596
-		end -- 3594
-	end -- 3594
-	if nativeExporting then -- 3597
-		local zh = App.locale:match("^zh") -- 3598
-		return { -- 3599
-			success = false, -- 3599
-			message = zh and "正在导出游戏" or "A game export is in progress" -- 3599
-		} -- 3599
-	end -- 3597
-	nativeExporting = true -- 3600
-	if not id then -- 3601
-		local _ <close> = setmetatable({ }, { -- 3602
-			__close = function() -- 3602
-				nativeExporting = false -- 3602
-			end -- 3602
-		}) -- 3602
-		return exportGame(req, signing) -- 3603
-	end -- 3601
-	local job = { -- 3604
-		id = id, -- 3604
-		signing = signing -- 3604
-	} -- 3604
-	exportTemplateJobs[id] = job -- 3605
-	Director.systemScheduler:schedule(once(function() -- 3608
-		local ok, result = pcall(exportGame, req, signing, job) -- 3609
-		req = nil -- 3610
-		job.result = ok and result or { -- 3611
-			success = false, -- 3611
-			message = tostring(result) -- 3611
-		} -- 3611
-		result = nil -- 3612
-		nativeExporting = false -- 3613
-		job.expires = App.runningTime + 120 -- 3614
-		while exportTemplateJobs[id] == job do -- 3615
-			local remaining = job.expires - App.runningTime -- 3616
-			if remaining <= 0 then -- 3617
-				releaseExportJob(job, true) -- 3618
-				break -- 3619
-			end -- 3617
-			sleep(remaining) -- 3620
-		end -- 3615
-	end)) -- 3608
-	return { -- 3621
-		success = true, -- 3621
-		pending = true -- 3621
-	} -- 3621
-end -- 3559
-HttpServer:postSchedule("/native-game/export", function(req) -- 3623
-	return handleNativeExport(req) -- 3623
-end) -- 3623
-HttpServer:postSchedule("/native-game/sign", function(req) -- 3624
-	return handleNativeExport(req, true) -- 3624
-end) -- 3624
-require("Script.Dev.EngineSettings").register(AgentStorage) -- 3626
+				releaseExportJob(job, true) -- 3586
+				return { -- 3587
+					success = true -- 3587
+				} -- 3587
+			elseif action == "cancel" or ("AtomGit" == action or "GitHub" == action) then -- 3588
+				if not (job.target and not job.source and not job.canceled and not job.result) then -- 3589
+					return invalidArguments -- 3589
+				end -- 3589
+				if body.templateAttempt and body.templateAttempt ~= job.attempt then -- 3590
+					return invalidArguments -- 3590
+				end -- 3590
+				if action == "cancel" then -- 3591
+					job.canceled = true -- 3592
+				else -- 3594
+					job.source = action -- 3594
+					job.message = nil -- 3595
+				end -- 3591
+			else -- 3597
+				return invalidArguments -- 3597
+			end -- 3573
+			return { -- 3598
+				success = true, -- 3598
+				target = job.target, -- 3598
+				source = job.source, -- 3598
+				progress = job.progress, -- 3598
+				canceled = job.canceled, -- 3598
+				attempt = job.attempt, -- 3598
+				message = job.message -- 3598
+			} -- 3598
+		end -- 3570
+	end -- 3570
+	do -- 3599
+		local existing = exportTemplateJobs[id] -- 3599
+		if existing then -- 3599
+			if not (existing.signing == signing) then -- 3600
+				return invalidArguments -- 3600
+			end -- 3600
+			return { -- 3601
+				success = true, -- 3601
+				pending = true -- 3601
+			} -- 3601
+		end -- 3599
+	end -- 3599
+	if nativeExporting then -- 3602
+		local zh = App.locale:match("^zh") -- 3603
+		return { -- 3604
+			success = false, -- 3604
+			message = zh and "正在导出游戏" or "A game export is in progress" -- 3604
+		} -- 3604
+	end -- 3602
+	nativeExporting = true -- 3605
+	if not id then -- 3606
+		local _ <close> = setmetatable({ }, { -- 3607
+			__close = function() -- 3607
+				nativeExporting = false -- 3607
+			end -- 3607
+		}) -- 3607
+		return exportGame(req, signing) -- 3608
+	end -- 3606
+	local job = { -- 3609
+		id = id, -- 3609
+		signing = signing -- 3609
+	} -- 3609
+	exportTemplateJobs[id] = job -- 3610
+	Director.systemScheduler:schedule(once(function() -- 3613
+		local ok, result = pcall(exportGame, req, signing, job) -- 3614
+		req = nil -- 3615
+		job.result = ok and result or { -- 3616
+			success = false, -- 3616
+			message = tostring(result) -- 3616
+		} -- 3616
+		result = nil -- 3617
+		nativeExporting = false -- 3618
+		job.expires = App.runningTime + 120 -- 3619
+		while exportTemplateJobs[id] == job do -- 3620
+			local remaining = job.expires - App.runningTime -- 3621
+			if remaining <= 0 then -- 3622
+				releaseExportJob(job, true) -- 3623
+				break -- 3624
+			end -- 3622
+			sleep(remaining) -- 3625
+		end -- 3620
+	end)) -- 3613
+	return { -- 3626
+		success = true, -- 3626
+		pending = true -- 3626
+	} -- 3626
+end -- 3564
+HttpServer:postSchedule("/native-game/export", function(req) -- 3628
+	return handleNativeExport(req) -- 3628
+end) -- 3628
+HttpServer:postSchedule("/native-game/sign", function(req) -- 3629
+	return handleNativeExport(req, true) -- 3629
+end) -- 3629
+require("Script.Dev.EngineSettings").register(AgentStorage) -- 3631
 return _module_0 -- 1
