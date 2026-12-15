@@ -39,13 +39,38 @@ export function reportNativeWorkView(view: NativeWorkView): void {
 	sendNative(`dora-ide-view:${view}`);
 }
 
-export async function runWithNativeIDE<T extends { success: boolean; err?: string }>(run: () => Promise<T>): Promise<T> {
+export function listenNativeRuntime(apply: (action: "resources" | "exit", runId: number) => void): () => void {
+	if (!isNativeIDE()) return () => {};
+	const request = (event: Event) => {
+		const detail = (event as CustomEvent).detail;
+		if ((detail?.action === "resources" || detail?.action === "exit") && isRunId(detail.runId)) {
+			apply(detail.action, detail.runId);
+		}
+	};
+	window.addEventListener("dora-ide-runtime", request);
+	return () => window.removeEventListener("dora-ide-runtime", request);
+}
+
+export function reportNativeRuntime(state: "resources" | "ended", runId: number): void {
+	sendNative(`dora-ide-runtime:${state}:${runId}`);
+}
+
+function isRunId(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+export async function runWithNativeIDE<T extends { success: boolean; err?: string; runId?: number }>(run: () => Promise<T>): Promise<T> {
 	const send = sendNative;
 	const id = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 	send(`dora-ide-run:start:${id}`);
 	try {
 		const result = await run();
-		send(`dora-ide-run:${result.success && !result.err ? 'success' : 'cancel'}:${id}`);
+		if (result.success && !result.err) {
+			const runId = isRunId(result.runId) ? `:${result.runId}` : "";
+			send(`dora-ide-run:success:${id}${runId}`);
+		} else {
+			send(`dora-ide-run:cancel:${id}`);
+		}
 		return result;
 	} catch (error) {
 		send(`dora-ide-run:cancel:${id}`);

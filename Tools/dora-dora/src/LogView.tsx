@@ -36,6 +36,7 @@ export interface LogViewProps {
 	openName: string | null;
 	height: number;
 	onClose: () => void;
+	onRuntimeResourcesReady?: () => void;
 	onFixLog?: (request: LogFixRequest) => void;
 	onOpenFile?: (file: string, row: number, column: number) => void;
 	allowBackgroundInteraction?: boolean;
@@ -101,6 +102,11 @@ const transitionProps = {
 
 const LogView = memo((props: LogViewProps) => {
 	const { t } = useTranslation();
+	const {onRuntimeResourcesReady} = props;
+	const runtimeResources = onRuntimeResourcesReady !== undefined;
+	const onPaperMounted = useCallback((paper: HTMLDivElement | null) => {
+		if (paper) onRuntimeResourcesReady?.();
+	}, [onRuntimeResourcesReady]);
 	const formatLogPart = useCallback((text: string) => {
 		const parts: ReactNode[] = [];
 		let offset = 0;
@@ -658,12 +664,14 @@ const LogView = memo((props: LogViewProps) => {
 	return <Entry>
 		<Dialog
 			data-log-view-dialog="true"
+			data-runtime-resources={runtimeResources || undefined}
 			maxWidth="lg"
 			fullWidth
-			fullScreen={compactLayout}
+			fullScreen={compactLayout || runtimeResources}
 			keepMounted
 			open={props.openName !== null}
-			onClose={props.onClose}
+			onClose={runtimeResources ? undefined : props.onClose}
+			disableEscapeKeyDown={runtimeResources}
 			hideBackdrop={props.allowBackgroundInteraction}
 			disablePortal={props.allowBackgroundInteraction}
 			disableAutoFocus={props.allowBackgroundInteraction}
@@ -681,10 +689,13 @@ const LogView = memo((props: LogViewProps) => {
 			slotProps={{
 				transition: transitionProps,
 				paper: {
+					ref: runtimeResources ? onPaperMounted : undefined,
 					sx: {
-						height: compactLayout ? "var(--dora-viewport-height, 100dvh)" : props.height,
-						maxHeight: compactLayout ? "var(--dora-viewport-height, 100dvh)" : undefined,
-						m: compactLayout ? 0 : undefined,
+						height: runtimeResources ? "100%" : compactLayout ? "var(--dora-viewport-height, 100dvh)" : props.height,
+						maxHeight: runtimeResources ? "none" : compactLayout ? "var(--dora-viewport-height, 100dvh)" : undefined,
+						m: compactLayout || runtimeResources ? 0 : undefined,
+						pl: runtimeResources ? "96px" : undefined,
+						background: runtimeResources ? Color.BackgroundDark : undefined,
 						overflow: "hidden",
 					},
 				},
@@ -983,13 +994,13 @@ const LogView = memo((props: LogViewProps) => {
 					<Button onClick={onClear}>
 						{t("action.clear")}
 					</Button>
-					<Button
+					{runtimeResources ? null : <Button
 						data-first-project-log-close="true"
 						onClick={props.onClose}
 						sx={{ minWidth: 0, px: compactLayout ? 1 : 2, mr: compactLayout ? 0 : 1.25 }}
 					>
 						{t("action.close")}
-					</Button>
+					</Button>}
 				</Box>
 			</DialogActions>
 		</Dialog>

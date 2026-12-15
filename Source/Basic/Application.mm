@@ -200,11 +200,14 @@ static NSString* ideEditingShortcutScript() {
 @property(strong) WKWebView* view;
 @property(strong) DoraIDEOverlay* overlay;
 @property(strong) NSStackView* menu;
+@property(strong) NSLayoutConstraint* menuLeading;
 @property(strong) NSButton* handle;
 @property(strong) NSButton* switchButton;
 @property(strong) NSButton* stopButton;
 @property(strong) NSButton* reloadButton;
 @property(copy) NSString* pendingRun;
+@property(copy) NSString* activeRun;
+@property BOOL resourcesRequested;
 @property(copy) NSString* workView;
 @property(copy) NSString* requestedWorkView;
 @property BOOL workViewReady;
@@ -222,6 +225,7 @@ static NSString* ideEditingShortcutScript() {
 - (void)detach;
 - (void)focusEngine;
 - (void)requestWorkView:(NSString*)view;
+- (void)runtimeAction:(BOOL)exit;
 @end
 
 @implementation DoraIDEHost
@@ -268,11 +272,12 @@ static NSString* ideEditingShortcutScript() {
  _handle.layer.cornerRadius = 16; _handle.alphaValue = 0.24;
  [self setTitle:@"I\nD\nE" forButton:_handle];
  for (NSView* view in @[_menu, _handle]) { view.translatesAutoresizingMaskIntoConstraints = NO; [_overlay addSubview:view]; }
+ _menuLeading = [_menu.leadingAnchor constraintEqualToAnchor:_overlay.leadingAnchor constant:22];
  [NSLayoutConstraint activateConstraints:@[
   [_handle.leadingAnchor constraintEqualToAnchor:_overlay.leadingAnchor],
   [_handle.centerYAnchor constraintEqualToAnchor:_overlay.centerYAnchor],
   [_handle.widthAnchor constraintEqualToConstant:20], [_handle.heightAnchor constraintEqualToConstant:84],
-  [_menu.leadingAnchor constraintEqualToAnchor:_handle.trailingAnchor constant:2],
+  _menuLeading,
   [_menu.centerYAnchor constraintEqualToAnchor:_overlay.centerYAnchor], [_menu.widthAnchor constraintEqualToConstant:94]]];
  [root addSubview:_overlay];
  [self updateControls];
@@ -340,15 +345,22 @@ static NSString* ideEditingShortcutScript() {
 - (void)windowResigned:(NSNotification*)notification { _toggleKeyHeld = NO; }
 - (void)updateControls {
  BOOL zh = [NSLocale.preferredLanguages.firstObject hasPrefix:@"zh"];
- [self setTitle:_visible ? (zh ? @"仓库" : @"Repository") : @"IDE" forButton:_switchButton];
- [self setTitle:_visible && [_workView isEqualToString:@"agent"] ? @"IDE" : @"Agent" forButton:_stopButton];
+ if (_activeRun) {
+  [self setTitle:_visible ? (zh ? @"回到游戏" : @"Back to Game") : (zh ? @"资源面板" : @"Resources") forButton:_switchButton];
+  [self setTitle:zh ? @"退出游戏" : @"Exit Game" forButton:_stopButton];
+ } else {
+  [self setTitle:_visible ? (zh ? @"仓库" : @"Repository") : @"IDE" forButton:_switchButton];
+  [self setTitle:_visible && [_workView isEqualToString:@"agent"] ? @"IDE" : @"Agent" forButton:_stopButton];
+ }
+ _handle.hidden = _activeRun != nil;
+ _menuLeading.constant = _activeRun ? 0 : 22;
  [self setTitle:zh ? @"切\n换" : @"S\nW\nI\nT\nC\nH" forButton:_handle];
  _stopButton.hidden = NO;
  _reloadButton.hidden = YES;
 }
 - (void)collapseMenu {
  [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(collapseMenu) object:nil];
- _menu.hidden = YES;
+ _menu.hidden = _activeRun == nil;
  if (_visible) [_window makeFirstResponder:_view];
  else [self focusEngine];
 }
@@ -369,8 +381,27 @@ static NSString* ideEditingShortcutScript() {
  [self updateControls]; _menu.hidden = NO;
  [self performSelector:@selector(collapseMenu) withObject:nil afterDelay:3.5];
 }
-- (void)switchMode { if (_visible) [self stop]; else [self requestWorkView:@"ide"]; }
-- (void)switchSecondary { [self requestWorkView:_visible && [_workView isEqualToString:@"agent"] ? @"ide" : @"agent"]; }
+- (void)switchMode {
+ if (_activeRun) [self runtimeAction:NO];
+ else if (_visible) [self stop];
+ else [self requestWorkView:@"ide"];
+}
+- (void)switchSecondary {
+ if (_activeRun) [self runtimeAction:YES];
+ else [self requestWorkView:_visible && [_workView isEqualToString:@"agent"] ? @"ide" : @"agent"];
+}
+- (void)runtimeAction:(BOOL)exit {
+ if (!_activeRun) return;
+ if (!exit && _visible) {
+  _resourcesRequested = NO;
+  [self hide];
+  return;
+ }
+ if (!exit) _resourcesRequested = YES;
+ NSString* script = [NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('dora-ide-runtime',{detail:{action:'%@',runId:%@}}))",
+  exit ? @"exit" : @"resources", _activeRun];
+ [_view evaluateJavaScript:script completionHandler:nil];
+}
 - (void)requestWorkView:(NSString*)view {
  _requestedWorkView = view;
  [self cancelComposition];
@@ -424,6 +455,7 @@ static NSString* ideEditingShortcutScript() {
  [self updateControls]; [self collapseMenu]; ideState(@"hidden");
 }
 - (void)releaseView {
+ _activeRun = nil; _resourcesRequested = NO;
  WKWebView* closing = _view;
  _view = nil; _loaded = NO; _workViewReady = NO;
  [closing stopLoading];
@@ -439,9 +471,9 @@ static NSString* ideEditingShortcutScript() {
   }];
 }
 - (void)stop {
- [self hide]; [self releaseView]; ideState(@"stopped");
+ [self hide]; [self releaseView]; [self updateControls]; [self collapseMenu]; ideState(@"stopped");
 }
-- (void)reload { _loaded = NO; [self show]; }
+- (void)reload { _activeRun = nil; _resourcesRequested = NO; _loaded = NO; [self show]; }
 - (void)detach {
  _pendingRun = nil;
  objc_setAssociatedObject(_window, NSSelectorFromString(@"doraIDEKeyEvent:"), nil, OBJC_ASSOCIATION_ASSIGN);
@@ -481,14 +513,35 @@ static NSString* ideEditingShortcutScript() {
   return;
  }
  NSArray<NSString*>* parts = [message.body componentsSeparatedByString:@":"];
- if (parts.count != 3 || ![parts[0] isEqualToString:@"dora-ide-run"] || parts[2].length == 0) return;
+ if (parts.count == 3 && [parts[0] isEqualToString:@"dora-ide-runtime"]) {
+  if (![_activeRun isEqualToString:parts[2]]) return;
+  dispatch_async(dispatch_get_main_queue(), ^{
+   if (message.webView != self.view || ![self.activeRun isEqualToString:parts[2]]) return;
+   if ([parts[1] isEqualToString:@"resources"] && self.resourcesRequested) {
+    self.resourcesRequested = NO;
+    [self show];
+   } else if ([parts[1] isEqualToString:@"ended"]) {
+    self.activeRun = nil;
+    self.resourcesRequested = NO;
+    [self show];
+   }
+  });
+  return;
+ }
+ if ((parts.count != 3 && parts.count != 4) || ![parts[0] isEqualToString:@"dora-ide-run"] || parts[2].length == 0) return;
  if ([parts[1] isEqualToString:@"start"]) { _pendingRun = _visible ? parts[2] : nil; return; }
  if (![_pendingRun isEqualToString:parts[2]]) return;
  if ([parts[1] isEqualToString:@"cancel"]) { _pendingRun = nil; return; }
  if (![parts[1] isEqualToString:@"success"]) return;
+ NSString* runId = parts.count == 4 ? parts[3] : nil;
+ if (runId && (runId.length == 0 || [runId rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound)) return;
  // Leave the browser callback before changing focus and cancelling composition.
  dispatch_async(dispatch_get_main_queue(), ^{
-  if (self.visible && [self.pendingRun isEqualToString:parts[2]] && Dora::Singleton<Dora::Application>::shared().isWebIDEEnabled()) [self hide];
+  if (message.webView == self.view && self.visible && [self.pendingRun isEqualToString:parts[2]] && Dora::Singleton<Dora::Application>::shared().isWebIDEEnabled()) {
+   self.activeRun = runId;
+   self.resourcesRequested = NO;
+   [self hide];
+  }
  });
 }
 - (void)webView:(WKWebView*)view didFailProvisionalNavigation:(WKNavigation*)navigation withError:(NSError*)error {
@@ -562,6 +615,7 @@ NS_DORA_BEGIN
 void Application::setIDEWebView(const std::string& requestedAction) {
  if (requestedAction == "disable") { [ideHost hide]; closeIDEWebView(); ideState(@"stopped"); return; }
  if (!isWebIDEEnabled()) return;
+ if (requestedAction == "toggle" && ideHost.activeRun) { [ideHost runtimeAction:NO]; return; }
  const std::string action = requestedAction == "toggle" ? (isIDEWebViewVisible() ? "hide" : "show") : requestedAction;
  if (!ideHost && (action == "attach" || action == "show" || action == "reload" || action == "view-ide" || action == "view-agent")) {
 	 NSWindow* hostWindow = (__bridge NSWindow*)SDL_GetPointerProperty(SDL_GetWindowProperties(_sdlWindow), SDL_PROP_WINDOW_COCOA_WINDOW_POINTER, nullptr);

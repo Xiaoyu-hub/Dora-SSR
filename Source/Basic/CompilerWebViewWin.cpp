@@ -27,6 +27,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #pragma pop_macro("interface")
 #include <filesystem>
 #include <deque>
+#include <algorithm>
 
 namespace {
 using Microsoft::WRL::Callback;
@@ -163,6 +164,8 @@ bool ideRestoreClipChildren = false;
 bool ideToggleHeld = false;
 uint64_t ideSwitchSerial = 0;
 std::wstring idePendingRun;
+std::wstring ideActiveRun;
+bool ideResourcesRequested = false;
 std::wstring ideWorkView = L"ide", ideRequestedWorkView;
 bool ideWorkViewReady = false;
 constexpr UINT_PTR ideMenuTimer = 0xD04A;
@@ -235,7 +238,10 @@ void ideLayout() {
  const int handleHeight = ideHandleTextBounds(dc).bottom + dip(12);
  SelectObject(dc, previousFont); DeleteObject(handleFont); ReleaseDC(ideHandle, dc);
  SetWindowPos(ideHandle, HWND_TOP, visible.left, (visible.top + visible.bottom - handleHeight) / 2, dip(20), handleHeight, SWP_NOACTIVATE);
- SetWindowPos(ideMenu, HWND_TOP, std::min(visible.left + dip(22), std::max(visible.left, visible.right - dip(94))), (visible.top + visible.bottom - dip(24 + 46 * rows)) / 2, dip(94), dip(24 + 46 * rows), SWP_NOACTIVATE);
+ const int menuLeft = ideActiveRun.empty() ? dip(22) : 0;
+ SetWindowPos(ideMenu, HWND_TOP, std::min(visible.left + menuLeft, std::max(visible.left, visible.right - dip(94))), (visible.top + visible.bottom - dip(24 + 46 * rows)) / 2, dip(94), dip(24 + 46 * rows), SWP_NOACTIVATE);
+ ShowWindow(ideHandle, ideActiveRun.empty() ? SW_SHOWNOACTIVATE : SW_HIDE);
+ if (!ideActiveRun.empty()) ShowWindow(ideMenu, SW_SHOWNOACTIVATE);
  SetWindowPos(ideStatus, HWND_TOP, dip(24), dip(12), std::max(1L, bounds.right - dip(48)), dip(32), SWP_NOACTIVATE);
  if (ideFont) DeleteObject(ideFont);
  ideFont = CreateFontW(-dip(12), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
@@ -244,8 +250,21 @@ void ideLayout() {
  InvalidateRect(ideHandle, nullptr, TRUE); InvalidateRect(ideMenu, nullptr, TRUE);
 }
 void ideAction(const std::string& action);
+void ideRuntimeAction(bool exit) {
+ if (ideActiveRun.empty() || !ideView) return;
+ if (!exit && ideVisible) {
+  ideResourcesRequested = false;
+  ideAction("hide");
+  return;
+ }
+ if (!exit) ideResourcesRequested = true;
+ const std::wstring script = L"window.dispatchEvent(new CustomEvent('dora-ide-runtime',{detail:{action:'"
+  + std::wstring(exit ? L"exit" : L"resources") + L"',runId:" + ideActiveRun + L"}}))";
+ ideView->ExecuteScript(script.c_str(), nullptr);
+}
 void ideCollapseMenu() {
- KillTimer(ideWindow, ideMenuTimer); ShowWindow(ideMenu, SW_HIDE);
+ KillTimer(ideWindow, ideMenuTimer);
+ ShowWindow(ideMenu, ideActiveRun.empty() ? SW_HIDE : SW_SHOWNOACTIVATE);
  if (ideVisible && ideController) ideController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
  else if (ideWindow) SetFocus(ideWindow);
 }
@@ -271,6 +290,10 @@ LRESULT CALLBACK ideOverlayProc(HWND window, UINT message, WPARAM wParam, LPARAM
    else {
     const bool zh = std::string(Dora::Singleton<Dora::Application>::shared().getLocale()).starts_with("zh");
     const wchar_t* labels[] = {ideVisible ? (zh ? L"仓库" : L"Repository") : L"IDE", ideVisible && ideWorkView == L"agent" ? L"IDE" : L"Agent"};
+    if (!ideActiveRun.empty()) {
+     labels[0] = ideVisible ? (zh ? L"回到游戏" : L"Back to Game") : (zh ? L"资源面板" : L"Resources");
+     labels[1] = zh ? L"退出游戏" : L"Exit Game";
+    }
     for (int i = 0; i < 2; ++i) {
      RECT row{dip(8),dip(12+46*i),bounds.right-dip(8),dip(50+46*i)};
      HBRUSH button = CreateSolidBrush(RGB(54,54,54)); FillRect(dc,&row,button); DeleteObject(button);
@@ -288,8 +311,11 @@ LRESULT CALLBACK ideOverlayProc(HWND window, UINT message, WPARAM wParam, LPARAM
     const int y = (short)HIWORD(lParam);
     const int row = (y - dip(12)) / dip(46);
     if (y >= dip(12) && row >= 0 && row < 2 && y < dip(50 + 46 * row)) {
-     const char* actions[] = {ideVisible ? "stop" : "view-ide", ideVisible && ideWorkView == L"agent" ? "view-ide" : "view-agent"};
-     Dora::Singleton<Dora::Application>::shared().setIDEWebView(actions[row]);
+     if (!ideActiveRun.empty()) ideRuntimeAction(row == 1);
+     else {
+      const char* actions[] = {ideVisible ? "stop" : "view-ide", ideVisible && ideWorkView == L"agent" ? "view-ide" : "view-agent"};
+      Dora::Singleton<Dora::Application>::shared().setIDEWebView(actions[row]);
+     }
     }
     ideCollapseMenu();
    }
@@ -387,6 +413,10 @@ LRESULT CALLBACK ideWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM 
 }
 void ideAction(const std::string& action) {
  idePendingRun.clear();
+ if (action == "stop" || action == "disable" || action == "reload") {
+  ideActiveRun.clear();
+  ideResourcesRequested = false;
+ }
  if (!ideWindow) return;
  const auto serial = ++ideSwitchSerial;
  if (action == "hide" || action == "stop" || action == "disable") {
@@ -475,6 +505,8 @@ void Application::pumpIDEWebViewEvents() {
 }
 void Application::closeIDEWebView() {
  idePendingRun.clear();
+ ideActiveRun.clear();
+ ideResourcesRequested = false;
  ++ideSwitchSerial; ideToggleHeld = false;
 	++ideGeneration;
 	for (auto& task : ideDownloads) { task.args->put_Cancel(TRUE); task.deferral->Complete(); }
@@ -505,6 +537,7 @@ void Application::setIDEWebView(const std::string& requestedAction) {
   return;
  }
  if (!isWebIDEEnabled()) return;
+ if (requestedAction == "toggle" && !ideActiveRun.empty()) { ideRuntimeAction(false); return; }
  if (requestedAction == "view-ide" || requestedAction == "view-agent") {
   ideRequestedWorkView = requestedAction == "view-agent" ? L"agent" : L"ide";
   if (ideWorkViewReady && ideView && ideVisible) {
@@ -608,19 +641,48 @@ void Application::setIDEWebView(const std::string& requestedAction) {
                       if (ideRequestedWorkView == ideWorkView) ideRequestedWorkView.clear();
                       ideLayout(); return S_OK;
                      }
+                     const std::wstring runtimePrefix = L"dora-ide-runtime:";
+                     if (message.starts_with(runtimePrefix)) {
+                      const auto separator = message.find(L':', runtimePrefix.size());
+                      if (separator == std::wstring::npos) return S_OK;
+                      const auto action = message.substr(runtimePrefix.size(), separator - runtimePrefix.size());
+                      const auto runId = message.substr(separator + 1);
+                      if (runId.empty() || runId != ideActiveRun) return S_OK;
+                      Dora::Singleton<Dora::Application>::shared().invokeInRender([generation, action, runId]() {
+                       if (generation != ideGeneration || runId != ideActiveRun) return;
+                       if (action == L"resources" && ideResourcesRequested) {
+                        ideResourcesRequested = false;
+                        ideAction("show");
+                       } else if (action == L"ended") {
+                        ideActiveRun.clear();
+                        ideResourcesRequested = false;
+                        ideAction("show");
+                       }
+                      });
+                      return S_OK;
+                     }
                      const std::wstring prefix = L"dora-ide-run:";
                      if (!message.starts_with(prefix)) return S_OK;
                      auto separator = message.find(L':', prefix.size());
                      if (separator == std::wstring::npos || separator + 1 == message.size()) return S_OK;
-                     auto action = message.substr(prefix.size(), separator - prefix.size()), id = message.substr(separator + 1);
+                     auto action = message.substr(prefix.size(), separator - prefix.size());
+                     const auto runSeparator = message.find(L':', separator + 1);
+                     const auto id = message.substr(separator + 1, runSeparator == std::wstring::npos ? runSeparator : runSeparator - separator - 1);
+                     if (id.empty()) return S_OK;
                      if (action == L"start") { idePendingRun = ideVisible ? id : L""; return S_OK; }
                      if (id != idePendingRun) return S_OK;
                      if (action == L"cancel") { idePendingRun.clear(); return S_OK; }
                      if (action == L"success") {
+                      const auto runId = runSeparator == std::wstring::npos ? L"" : message.substr(runSeparator + 1);
+                      if (!runId.empty() && !std::all_of(runId.begin(), runId.end(), [](wchar_t digit) { return digit >= L'0' && digit <= L'9'; })) return S_OK;
                       const auto serial = ideSwitchSerial;
-                      Dora::Singleton<Dora::Application>::shared().invokeInRender([generation, serial, id]() {
+                      Dora::Singleton<Dora::Application>::shared().invokeInRender([generation, serial, id, runId]() {
                        if (generation == ideGeneration && serial == ideSwitchSerial && id == idePendingRun && ideVisible
-                        && Dora::Singleton<Dora::Application>::shared().isWebIDEEnabled()) ideAction("hide");
+                        && Dora::Singleton<Dora::Application>::shared().isWebIDEEnabled()) {
+                        ideActiveRun = runId;
+                        ideResourcesRequested = false;
+                        ideAction("hide");
+                       }
                       });
                      }
                      return S_OK;

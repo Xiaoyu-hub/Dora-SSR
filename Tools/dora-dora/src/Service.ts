@@ -1129,6 +1129,7 @@ export interface RunResponse {
 	success: boolean;
 	target?: string;
 	err?: string;
+	runId?: number;
 };
 export const run = (req: RunRequest) => {
 	return runWithNativeIDE(() => post<RunResponse>("/run", { ...req, waitForFrame: isNativeIDE() }));
@@ -1137,9 +1138,11 @@ export const run = (req: RunRequest) => {
 export type RunStatusResponse = {
 	success: true;
 	running: false;
+	runId: number;
 } | {
 	success: true;
 	running: true;
+	runId: number;
 	kind: "project" | "file";
 	entryName?: string;
 	fileName?: string;
@@ -1159,8 +1162,8 @@ export const runStatus = () => {
 export interface StopResponse {
 	success: boolean;
 };
-export const stop = () => {
-	return post<StopResponse>("/stop");
+export const stop = (runId?: number) => {
+	return post<StopResponse>("/stop", {runId});
 };
 
 // Zip
