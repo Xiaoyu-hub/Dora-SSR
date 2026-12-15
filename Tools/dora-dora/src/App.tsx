@@ -5446,16 +5446,30 @@ export default function PersistentDrawerLeft() {
 		setExpandedKeys(previous => appendExpandedKey(previous, currentProjectRoot));
 	}, [agentLayout, currentProjectRoot, revealTreeNode]);
 	const agentTreeRoot = treeData[0] && workspaceSessions.project ? findTreeNode(treeData[0], workspaceSessions.project.root) : null;
+	const workspaceLayoutRequest = useRef(0);
 	const applyWorkspaceLayout = useCallback((view: NativeWorkView) => {
+		const request = ++workspaceLayoutRequest.current;
 		if (view === workspaceLayout) return;
 		if (view === "agent") {
-			setAgentProjectRoot(workspaceSessions.project?.root ?? writablePath);
-			setLeftDockTab("sessions");
-			setAgentFileOpen(false);
-			setAgentFilesOpen(false);
-		} else setLeftDockTab("explorer");
-		setWorkspaceLayout(view);
-	}, [workspaceLayout, workspaceSessions.project?.root]);
+			void (async () => {
+				let root = workspaceSessions.project?.root;
+				// Restored file tabs can be ready before their asynchronous project lookup.
+				if (!root && activeLayoutFile) {
+					const result = await Service.agentProjectRoot({path: activeLayoutFile.key, isDir: activeLayoutFile.folder}).catch(() => null);
+					if (result?.success && result.found) root = result.projectRoot;
+				}
+				if (request !== workspaceLayoutRequest.current) return;
+				setAgentProjectRoot(root ?? (!activeLayoutFile ? agentProjectRoot : undefined) ?? writablePath);
+				setLeftDockTab("sessions");
+				setAgentFileOpen(false);
+				setAgentFilesOpen(false);
+				setWorkspaceLayout(view);
+			})();
+		} else {
+			setLeftDockTab("explorer");
+			setWorkspaceLayout(view);
+		}
+	}, [workspaceLayout, workspaceSessions.project?.root, activeLayoutFile, agentProjectRoot]);
 	const switchWorkspaceLayout = () => applyWorkspaceLayout(agentLayout ? "ide" : "agent");
 	useEffect(() => {
 		if (!workspaceReady) return;
