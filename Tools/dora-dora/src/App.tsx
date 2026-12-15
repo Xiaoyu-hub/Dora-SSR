@@ -119,7 +119,7 @@ document.addEventListener("contextmenu", (event) => {
 
 let contentModified = false;
 
-let saveEditingInfo: (remote?: boolean) => void = () => { };
+let saveEditingInfo: (remote?: boolean) => boolean = () => false;
 let editingInfoTimer: ReturnType<typeof setTimeout> | undefined;
 const scheduleEditingInfo = () => {
 	if (editingInfoTimer !== undefined) clearTimeout(editingInfoTimer);
@@ -149,8 +149,9 @@ setInterval(() => {
 
 window.onbeforeunload = (event: BeforeUnloadEvent) => {
 	if (Info.version !== undefined) {
-		saveEditingInfo();
-		if (contentModified) {
+		const snapshotSaved = saveEditingInfo();
+		const nativeClosed = (window as Window & { __doraIDEClosed?: boolean }).__doraIDEClosed === true;
+		if (contentModified && !(nativeClosed && snapshotSaved)) {
 			event.returnValue = "Please save before leaving!";
 			return "Please save before leaving!";
 		}
@@ -5235,7 +5236,7 @@ export default function PersistentDrawerLeft() {
 	}, [addAlert]);
 
 	saveEditingInfo = (remote = true) => {
-		if (!editingRestored.current || !writablePath) return;
+		if (!editingRestored.current || !writablePath) return false;
 		if (editingInfoTimer !== undefined) {clearTimeout(editingInfoTimer); editingInfoTimer = undefined;}
 		const editingInfo: Service.EditingInfo = {
 			workspaceRoot: writablePath,
@@ -5253,10 +5254,14 @@ export default function PersistentDrawerLeft() {
 				return { key, title, mdEditing, yarnTextEditing, bodyTextEditing, particleTextEditing, position, viewState, contentModified, readOnly, folder, agentSessionId, workspaceView, repositoryRoot };
 			})
 		};
-		try { window.localStorage.setItem(editingStorageKey(writablePath), JSON.stringify(editingInfo)); } catch { /* Existing unload warning still protects dirty files when storage is full. */ }
-		if (!remote) return;
+		let snapshotSaved = false;
+		try {
+			window.localStorage.setItem(editingStorageKey(writablePath), JSON.stringify(editingInfo));
+			snapshotSaved = true;
+		} catch { /* Existing unload warning still protects dirty files when storage is full. */ }
+		if (!remote) return snapshotSaved;
 		if (areEditingInfosEqual(editingInfo, lastEditingInfo)) {
-			return;
+			return snapshotSaved;
 		}
 		lastEditingInfo = editingInfo;
 		Service.editingInfo({
@@ -5264,6 +5269,7 @@ export default function PersistentDrawerLeft() {
 		}).catch(reason => {
 			console.error(`failed to save editing info, due to: ${reason}`);
 		});
+		return snapshotSaved;
 	};
 
 	useEffect(scheduleEditingInfo, [files, tabIndex, workspaceLayout, agentProjectRoot, agentFileOpen]);
