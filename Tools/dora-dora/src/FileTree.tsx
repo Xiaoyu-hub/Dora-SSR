@@ -190,6 +190,90 @@ const fileIcon = (props: TreeNodeProps) => {
 	return <AiOutlineFile />;
 };
 
+/** The explorer rows and theme, shared by file and session navigation. */
+export function FileTreeView<Node extends TreeDataType>(
+	{ref, height, ...props}: TreeProps<Node> & {ref?: React.Ref<React.ComponentRef<typeof Tree>>},
+) {
+	return <>
+		<GlobalStyles styles={{
+			// The virtual list otherwise shrinks to its content and places
+			// the horizontal scrollbar directly below the last visible row.
+			".dora-resource-tree .ant-tree-list-holder": {
+				height: "var(--dora-resource-tree-viewport-height)",
+			},
+			".dora-resource-tree.ant-tree-show-line .ant-tree-indent-unit::before": {
+				insetInlineEnd: "6px !important",
+			},
+			".dora-resource-tree.ant-tree-show-line .ant-tree-switcher-leaf-line::before": {
+				insetInlineStart: "11px !important",
+			},
+			".dora-resource-tree .ant-tree-node-content-wrapper": {
+				borderRadius: "5px !important",
+				transition: "background-color 120ms ease, box-shadow 120ms ease",
+			},
+			".dora-resource-tree .ant-tree-node-content-wrapper.ant-tree-node-selected": {
+				boxShadow: `inset 2px 0 0 ${Color.Theme}`,
+			},
+		}} />
+		<ConfigProvider
+			theme={{
+				algorithm: antdTheme.darkAlgorithm,
+				token: {
+					colorPrimary: Color.Theme,
+					colorBgContainer: "transparent",
+					colorText: Color.Primary,
+					paddingXS: 4,
+				},
+				components: {
+						Tree: {
+							titleHeight: 26,
+							indentSize: 18,
+							nodeHoverBg: Color.SurfaceHover,
+							nodeHoverColor: Color.TextPrimary,
+							nodeSelectedBg: Color.ThemeMuted,
+							nodeSelectedColor: Color.TextPrimary,
+						},
+				},
+			}}
+		>
+			<Tree<Node>
+				ref={ref}
+				className="dora-resource-tree"
+				showIcon
+				showLine
+				icon={fileIcon}
+				switcherIcon={switcherIcon}
+				switcherLoadingIcon={<CaretDownFilled style={{fontSize: 10}} />}
+				styles={{
+					item: {
+						whiteSpace: "nowrap",
+					},
+					itemIcon: {
+						display: "inline-flex",
+						alignItems: "center",
+						justifyContent: "center",
+						width: 14,
+						flexShrink: 0,
+						marginInlineEnd: 4,
+						verticalAlign: "top",
+					},
+					itemTitle: {
+						whiteSpace: "nowrap",
+					},
+				}}
+				style={{
+					background: "transparent",
+					color: Color.Primary,
+					padding: 10,
+					"--dora-resource-tree-viewport-height": height === undefined ? undefined : `${height}px`,
+				} as React.CSSProperties}
+				height={height}
+				{...props}
+			/>
+		</ConfigProvider>
+	</>;
+}
+
 export type TreeMenuEvent = "New" | "Rename" | "Delete" | "Upload" | "Export" | "Cancel" | "Unzip" | "Pack Atlas" | "View Compiled" | "Copy Path" | "Build" | "Declaration" | "Update Dora" | "Dora";
 
 export interface FileTreeProps {
@@ -871,24 +955,6 @@ export default memo(function FileTree(props: FileTreeProps) {
 						userSelect: "none",
 						cursor: "default",
 					},
-					// The virtual list otherwise shrinks to its content and places
-					// the horizontal scrollbar directly below the last visible row.
-					".dora-resource-tree .ant-tree-list-holder": {
-						height: "var(--dora-resource-tree-viewport-height)",
-					},
-					".dora-resource-tree.ant-tree-show-line .ant-tree-indent-unit::before": {
-						insetInlineEnd: "6px !important",
-					},
-					".dora-resource-tree.ant-tree-show-line .ant-tree-switcher-leaf-line::before": {
-						insetInlineStart: "11px !important",
-					},
-					".dora-resource-tree .ant-tree-node-content-wrapper": {
-						borderRadius: "5px !important",
-						transition: "background-color 120ms ease, box-shadow 120ms ease",
-					},
-					".dora-resource-tree .ant-tree-node-content-wrapper.ant-tree-node-selected": {
-						boxShadow: `inset 2px 0 0 ${Color.Theme}`,
-					},
 					".dora-resource-tree-touch-drag-handle": {
 						display: "none",
 					},
@@ -918,33 +984,9 @@ export default memo(function FileTree(props: FileTreeProps) {
 						},
 					},
 				}} />
-			<ConfigProvider
-				theme={{
-					algorithm: antdTheme.darkAlgorithm,
-					token: {
-						colorPrimary: Color.Theme,
-						colorBgContainer: "transparent",
-						colorText: Color.Primary,
-						paddingXS: 4,
-					},
-					components: {
-							Tree: {
-								titleHeight: 26,
-								indentSize: 18,
-								nodeHoverBg: Color.SurfaceHover,
-								nodeHoverColor: Color.TextPrimary,
-								nodeSelectedBg: Color.ThemeMuted,
-								nodeSelectedColor: Color.TextPrimary,
-							},
-					},
-				}}
-			>
-				<Tree<TreeDataType>
+				<FileTreeView
 					ref={treeRef}
-					className="dora-resource-tree"
 					onRightClick={onRightClick}
-					showIcon
-					showLine
 					virtual
 					height={treeViewportHeight}
 					scrollWidth={treeScrollWidth}
@@ -952,9 +994,6 @@ export default memo(function FileTree(props: FileTreeProps) {
 					checkable={multiSelectMode}
 					checkStrictly
 					checkedKeys={checkedKeys}
-					icon={fileIcon}
-					switcherIcon={switcherIcon}
-					switcherLoadingIcon={<CaretDownFilled style={{ fontSize: 10 }} />}
 					draggable={multiSelectMode
 						? false
 						: {
@@ -1008,30 +1047,7 @@ export default memo(function FileTree(props: FileTreeProps) {
 						</span>
 					)}
 					dropIndicatorRender={() => <div />}
-					styles={{
-						item: {
-							whiteSpace: "nowrap",
-						},
-						itemIcon: {
-							display: "inline-flex",
-							alignItems: "center",
-							justifyContent: "center",
-							width: 14,
-							flexShrink: 0,
-							marginInlineEnd: 4,
-							verticalAlign: "top",
-						},
-						itemTitle: {
-							whiteSpace: "nowrap",
-						},
-					}}
-					style={{
-						background: "transparent",
-						padding: 10,
-						"--dora-resource-tree-viewport-height": `${treeViewportHeight}px`,
-					} as React.CSSProperties}
 				/>
-			</ConfigProvider>
 			</MacScrollbar>
 			<Stack
 				direction="row"

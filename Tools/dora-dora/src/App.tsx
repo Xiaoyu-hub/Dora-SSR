@@ -6033,7 +6033,7 @@ export default function PersistentDrawerLeft() {
 							</Stack>
 						</div>
 						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={agentLayout ? leftDockTab === "search" || leftDockTab === "tools" : leftDockTab !== "sessions"}>
-							<ProjectSessionNavigation workingDirectory={writablePath} refreshToken={treeData} active={agentLayout || leftDockTab === "sessions"} selectedSessionId={workspaceSessions.project?.sessionId ?? currentFile?.agentSessionId}
+							<ProjectSessionNavigation asTree={agentLayout} workingDirectory={writablePath} refreshToken={treeData} active={agentLayout || leftDockTab === "sessions"} selectedSessionId={workspaceSessions.project?.sessionId ?? currentFile?.agentSessionId}
 								onOpen={(projectRoot, sessionId) => {
 									if (agentLayout) {
 										selectWorkspaceSession(projectRoot, sessionId, path.basename(projectRoot));
