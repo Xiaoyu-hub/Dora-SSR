@@ -26,7 +26,7 @@ import logo from './logo.svg';
 import EngineUpdate from './EngineUpdate';
 import { TransitionGroup } from 'react-transition-group';
 import * as Service from './Service';
-import { listenNativeWorkView, reportNativeWorkView, NativeWorkView } from './NativeIDERun';
+import { isNativeIDE, listenNativeRuntime, listenNativeWorkView, reportNativeRuntime, reportNativeWorkView, NativeWorkView } from './NativeIDERun';
 import { uploadFile } from './UploadFile';
 import { EditorDebounce } from './EditorDebounce';
 import { AppBar, DrawerHeader, Entry, Main, PlayControl, PlayControlMode, StyledStack } from './Frame';
@@ -817,6 +817,13 @@ export default function PersistentDrawerLeft() {
 	const editingRestored = useRef(false);
 	const [workspaceReady, setWorkspaceReady] = useState(false);
 	const [workspaceLayout, setWorkspaceLayout] = useState<"ide" | "agent">("ide");
+	const workspaceLayoutRef = useRef(workspaceLayout);
+	workspaceLayoutRef.current = workspaceLayout;
+	const nativeLaunch = useRef(0);
+	const activeNativeRunId = useRef<number>(undefined);
+	const [nativeRun, setNativeRun] = useState<{runId: number; title: string; origin: NativeWorkView}>();
+	const [resourceRun, setResourceRun] = useState<{runId: number}>();
+	const [endedNativeRun, setEndedNativeRun] = useState<number>();
 	const agentLayout = workspaceLayout === "agent";
 	const [agentProjectRoot, setAgentProjectRoot] = useState<string>();
 	const [agentFileOpen, setAgentFileOpen] = useState(false);
@@ -2862,6 +2869,17 @@ export default function PersistentDrawerLeft() {
 		};
 	}, []);
 
+	const launchEntry = useCallback(async (request: Service.RunRequest, title: string) => {
+		const origin = workspaceLayoutRef.current;
+		const launch = ++nativeLaunch.current;
+		const response = await Service.run(request);
+		if (isNativeIDE() && launch === nativeLaunch.current && response.success && !response.err && response.runId !== undefined) {
+			activeNativeRunId.current = response.runId;
+			setNativeRun({runId: response.runId, title: response.target ?? title, origin});
+		}
+		return response;
+	}, []);
+
 	const onPlayControlRun = useCallback(async (mode: "Run" | "Run This", noLog?: boolean, bottomLog?: boolean) => {
 		if (isEditorActioning) {
 			return;
@@ -2951,7 +2969,7 @@ export default function PersistentDrawerLeft() {
 					}
 				}
 				setOpenBottomLog(bottomLog ?? false);
-				Service.run({ file: key, asProj }).then((res) => {
+				launchEntry({ file: key, asProj }, title).then((res) => {
 					if (res.success) {
 						addAlert(t("alert.run", { title: res.target ?? title }), "success");
 						if (!noLog) setOpenLog({
@@ -2975,11 +2993,11 @@ export default function PersistentDrawerLeft() {
 			}
 		}
 		addAlert(t("alert.runFailed", { title }), "info");
-	}, [addAlert, files, getRunningAgentSessionForProject, tabIndex, t, selectedNode, isEditorActioning]);
+	}, [addAlert, files, getRunningAgentSessionForProject, tabIndex, t, selectedNode, isEditorActioning, launchEntry]);
 
 	const onLaunchToolEntry = useCallback((entry: Service.EntryLaunchInfo) => {
 		if (entry.kind === "tool" && entry.name === "SelfUpdater") { setEngineUpdateOpen(true); return; }
-		Service.run({ file: entry.file, asProj: entry.asProj }).then((res) => {
+		launchEntry({ file: entry.file, asProj: entry.asProj }, entry.name).then((res) => {
 			if (res.success) {
 				addAlert(t("alert.run", { title: res.target ?? entry.name }), "success");
 			} else {
@@ -2995,7 +3013,7 @@ export default function PersistentDrawerLeft() {
 		}).catch(() => {
 			addAlert(t("alert.runFailed", { title: entry.name }), "error");
 		});
-	}, [addAlert, t]);
+	}, [addAlert, t, launchEntry]);
 
 	const onOpenEntryWorkDir = useCallback(async (entry: Service.EntryLaunchInfo) => {
 		const workDir = path.dirname(entry.file);
@@ -5011,6 +5029,7 @@ export default function PersistentDrawerLeft() {
 
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.isComposing || event.keyCode === 229) return;
+		if (nativeRun && resourceRun?.runId === nativeRun.runId) return;
 		if (disconnected) {
 			return;
 		}
@@ -5479,6 +5498,71 @@ export default function PersistentDrawerLeft() {
 		if (workspaceReady) reportNativeWorkView(workspaceLayout);
 	}, [workspaceReady, workspaceLayout]);
 
+	const finishNativeRun = useCallback(() => {
+		if (!nativeRun || activeNativeRunId.current !== nativeRun.runId) return;
+		activeNativeRunId.current = undefined;
+		setNativeRun(undefined);
+		setResourceRun(undefined);
+		setOpenBottomLog(false);
+		setOpenLog(log => log?.stopOnClose ? null : log);
+		applyWorkspaceLayout(nativeRun.origin);
+		setEndedNativeRun(nativeRun.runId);
+	}, [nativeRun, applyWorkspaceLayout]);
+
+	useEffect(() => {
+		if (endedNativeRun !== undefined) reportNativeRuntime("ended", endedNativeRun);
+	}, [endedNativeRun]);
+
+	useEffect(() => {
+		if (!nativeRun) return;
+		let disposed = false;
+		let checking = false;
+		let exiting = false;
+		const {runId} = nativeRun;
+		const checkRun = async () => {
+			if (checking || exiting) return;
+			checking = true;
+			try {
+				const status = await Service.runStatus();
+				if (!disposed && !exiting && status.success && (!status.running || status.runId !== runId)) finishNativeRun();
+			} catch {
+				// Keep the controls available while the service reconnects.
+			} finally {
+				checking = false;
+			}
+		};
+		const interval = window.setInterval(() => void checkRun(), 1000);
+		void checkRun();
+		const disposeRuntime = listenNativeRuntime((action, requestedRun) => {
+			if (requestedRun !== runId || exiting) return;
+			if (action === "resources") {
+				setResourceRun({runId});
+				return;
+			}
+			exiting = true;
+			void Service.stop(runId).then(result => {
+				if (disposed || !result.success) return;
+				addAlert(t("alert.stopped"), "success");
+				finishNativeRun();
+			}).catch(() => {
+				if (!disposed) addAlert(t("alert.stopFailed"), "error");
+			}).finally(() => {
+				exiting = false;
+				if (!disposed) void checkRun();
+			});
+		});
+		return () => {
+			disposed = true;
+			window.clearInterval(interval);
+			disposeRuntime();
+		};
+	}, [nativeRun, finishNativeRun, addAlert, t]);
+
+	const nativeResourcesOpen = nativeRun !== undefined && resourceRun?.runId === nativeRun.runId;
+	const resourcesReady = useCallback(() => {
+		if (resourceRun !== undefined) reportNativeRuntime("resources", resourceRun.runId);
+	}, [resourceRun]);
+
 	const onGitOpenProject = useCallback((projectPath: string) => {
 		void openProjectWorkspaceTab(projectPath, "git").catch(error => addAlert(String(error), "error"));
 	}, [addAlert, openProjectWorkspaceTab]);
@@ -5522,11 +5606,12 @@ export default function PersistentDrawerLeft() {
 					}
 				</DialogContent>
 			</Dialog>
-			{openLog !== null ? (
+			{nativeResourcesOpen || openLog !== null ? (
 				<LogView
-					openName={openLog.title}
+					openName={nativeResourcesOpen ? nativeRun?.title ?? null : openLog?.title ?? null}
 					height={editorHeight * 0.9}
 					onClose={onCloseLog}
+					onRuntimeResourcesReady={nativeResourcesOpen ? resourcesReady : undefined}
 					onFixLog={onFixLog}
 					onOpenFile={(file, row, col) => {
 						setOpenLog(null);

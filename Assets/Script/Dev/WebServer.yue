@@ -2437,7 +2437,7 @@ HttpServer\postSchedule "/run", (req): success: false ->
 			if success and not err and req.body.waitForFrame == true
 				import "Script.Dev.RunTransition" as RunTransition
 				success, err = RunTransition.waitForFrameAsync Entry, runId
-			return :success, target: Path\getName(workDir), :err
+			return :success, target: Path\getName(workDir), :err, :runId
 		else
 			workDir = getProjectDirFromFile file
 			if not workDir and Path\getExt(file) == "wasm"
@@ -2458,7 +2458,7 @@ HttpServer\postSchedule "/run", (req): success: false ->
 		if success and not err and req.body.waitForFrame == true
 			import "Script.Dev.RunTransition" as RunTransition
 			success, err = RunTransition.waitForFrameAsync Entry, runId
-		return :success, :err
+		return :success, :err, :runId
 
 HttpServer\postSchedule "/agent/preview", (req): success: false, message: "invalid call" ->
 	releaseAgent = AgentHost.acquire!
@@ -2535,8 +2535,13 @@ HttpServer\postSchedule "/agent/command", (req): success: false, code: "INVALID_
 			result.code = "COMMAND_FAILED"
 		return result
 
-HttpServer\postSchedule "/stop", ->
+HttpServer\postSchedule "/stop", (req) ->
 	import "Script.Dev.Entry"
+	body = req and req.body
+	runId = if type(body) == "table" then body.runId
+	if runId ~= nil
+		status = Entry.getCurrentEntryStatus!
+		return success: false unless status.running and status.runId == runId
 	success: Entry.stop!
 
 minifyAsync = (sourcePath, minifyPath) ->

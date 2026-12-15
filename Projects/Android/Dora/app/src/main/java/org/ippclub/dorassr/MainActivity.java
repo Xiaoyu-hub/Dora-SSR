@@ -179,6 +179,8 @@ public class MainActivity extends DoraSDLActivity {
 	private String pendingIdeRun;
 	private boolean ideLoaded = false;
 	private String ideWorkView = "ide", requestedWorkView = null;
+	private String activeIdeRun;
+	private boolean ideResourcesRequested;
 	private boolean workViewReady = false;
 	private boolean ideVisible = false;
 	private boolean ideRequestedVisible = false;
@@ -727,6 +729,8 @@ public class MainActivity extends DoraSDLActivity {
 			if (ideContainer == null) installIdeSwitcher();
 			return;
 		}
+		activeIdeRun = null;
+		ideResourcesRequested = false;
 		ideRequestedVisible = false;
 		ideToggleHeld = false;
 		if (sideHandleButton != null) sideHandleButton.setVisibility(View.GONE);
@@ -808,14 +812,17 @@ public class MainActivity extends DoraSDLActivity {
 
 		switchModeButton = makeOverlayButton("IDE");
 		switchModeButton.setOnClickListener(v -> {
-			if (ideVisible) stopIdeSession(); else requestWorkView("ide");
+			if (activeIdeRun != null) runIdeAction(false);
+			else if (ideVisible) stopIdeSession();
+			else requestWorkView("ide");
 			collapseSideMenu();
 		});
 		sideMenu.addView(switchModeButton);
 
 		stopIdeButton = makeOverlayButton("Close");
 		stopIdeButton.setOnClickListener(v -> {
-			requestWorkView(ideVisible && ideWorkView.equals("agent") ? "ide" : "agent");
+			if (activeIdeRun != null) runIdeAction(true);
+			else requestWorkView(ideVisible && ideWorkView.equals("agent") ? "ide" : "agent");
 			collapseSideMenu();
 		});
 
@@ -900,11 +907,28 @@ public class MainActivity extends DoraSDLActivity {
 						updateSideControls(); return;
 					}
 					String[] parts = message.split(":", -1);
-					if (parts.length != 3 || !parts[0].equals("dora-ide-run") || parts[2].isEmpty()) return;
+					if (parts.length == 3 && parts[0].equals("dora-ide-runtime")) {
+						if (!parts[2].equals(activeIdeRun)) return;
+						if (parts[1].equals("resources") && ideResourcesRequested) {
+							ideResourcesRequested = false;
+							showIde();
+						} else if (parts[1].equals("ended")) {
+							activeIdeRun = null;
+							ideResourcesRequested = false;
+							showIde();
+						}
+						return;
+					}
+					if ((parts.length != 3 && parts.length != 4) || !parts[0].equals("dora-ide-run") || parts[2].isEmpty()) return;
 					if (parts[1].equals("start")) { pendingIdeRun = ideVisible && ideRequestedVisible ? parts[2] : null; return; }
 					if (!parts[2].equals(pendingIdeRun)) return;
 					if (parts[1].equals("cancel")) pendingIdeRun = null;
-					else if (parts[1].equals("success") && ideVisible && ideRequestedVisible) showEngine();
+					else if (parts[1].equals("success") && ideVisible && ideRequestedVisible) {
+						if (parts.length == 4 && !parts[3].matches("[0-9]+")) return;
+						activeIdeRun = parts.length == 4 ? parts[3] : null;
+						ideResourcesRequested = false;
+						showEngine();
+					}
 				});
 			}
 		}, "DoraIDERun");
@@ -1333,9 +1357,9 @@ public class MainActivity extends DoraSDLActivity {
 		sideMenuExpanded = false;
 		uiHandler.removeCallbacks(autoHideSideMenu);
 		sideMenu.animate().cancel();
-		sideMenu.setAlpha(0.0f);
-		sideMenu.setTranslationX(-dp(8));
-		sideMenu.setVisibility(View.INVISIBLE);
+		sideMenu.setAlpha(activeIdeRun != null ? 1.0f : 0.0f);
+		sideMenu.setTranslationX(activeIdeRun != null ? 0 : -dp(8));
+		sideMenu.setVisibility(activeIdeRun != null ? View.VISIBLE : View.INVISIBLE);
 		sideHandleButton.bringToFront();
 	}
 
@@ -1401,8 +1425,21 @@ public class MainActivity extends DoraSDLActivity {
 		return handleIdeToggleKey(event) || super.dispatchKeyEvent(event);
 	}
 	private void toggleIde() {
-		if (ideRequestedVisible) showEngine(); else showIde();
+		if (activeIdeRun != null) runIdeAction(false);
+		else if (ideRequestedVisible) showEngine();
+		else showIde();
 		collapseSideMenu();
+	}
+	private void runIdeAction(boolean exit) {
+		if (activeIdeRun == null || ideWebView == null) return;
+		if (!exit && ideRequestedVisible) {
+			ideResourcesRequested = false;
+			showEngine();
+			return;
+		}
+		if (!exit) ideResourcesRequested = true;
+		ideWebView.evaluateJavascript("window.dispatchEvent(new CustomEvent('dora-ide-runtime',{detail:{action:'"
+			+ (exit ? "exit" : "resources") + "',runId:" + activeIdeRun + "}}))", null);
 	}
 	private void enqueueIdeInputAction(Runnable action) {
 		ideInputActions.add(action);
@@ -1486,6 +1523,8 @@ public class MainActivity extends DoraSDLActivity {
 
 	private void reloadIde() {
 		pendingIdeRun = null;
+		activeIdeRun = null;
+		ideResourcesRequested = false;
 		ideRequestedVisible = true;
 		enqueueIdeInputAction(this::reloadIdeAfterCancel);
 	}
@@ -1501,6 +1540,8 @@ public class MainActivity extends DoraSDLActivity {
 	}
 	private void stopIdeSession() {
 		pendingIdeRun = null;
+		activeIdeRun = null;
+		ideResourcesRequested = false;
 		ideRequestedVisible = false;
 		enqueueIdeInputAction(this::stopIdeAfterCancel);
 	}
@@ -1530,13 +1571,21 @@ public class MainActivity extends DoraSDLActivity {
 			return;
 		}
 		boolean zh = getResources().getConfiguration().getLocales().get(0).getLanguage().equals("zh");
+		boolean runtime = activeIdeRun != null;
+		sideHandleButton.setVisibility(runtime ? View.GONE : View.VISIBLE);
+		RelativeLayout.LayoutParams menuParams = (RelativeLayout.LayoutParams)sideMenu.getLayoutParams();
+		menuParams.leftMargin = runtime ? 0 : dp(2);
+		menuParams.addRule(RelativeLayout.RIGHT_OF, runtime ? 0 : sideHandleButton.getId());
+		sideMenu.setLayoutParams(menuParams);
 		sideHandleButton.setText(zh ? "切\n换" : "S\nW\nI\nT\nC\nH");
 		if (switchModeButton != null) {
-			switchModeButton.setText(ideVisible ? (zh ? "仓库" : "Repository") : "IDE");
+			switchModeButton.setText(runtime
+				? (ideVisible ? (zh ? "回到游戏" : "Back to Game") : (zh ? "资源面板" : "Resources"))
+				: (ideVisible ? (zh ? "仓库" : "Repository") : "IDE"));
 			applyOverlayButtonStyle(switchModeButton, false);
 		}
 		if (stopIdeButton != null) {
-			stopIdeButton.setText(ideVisible && ideWorkView.equals("agent") ? "IDE" : "Agent");
+			stopIdeButton.setText(runtime ? (zh ? "退出游戏" : "Exit Game") : (ideVisible && ideWorkView.equals("agent") ? "IDE" : "Agent"));
 			stopIdeButton.setVisibility(View.VISIBLE);
 			applyOverlayButtonStyle(stopIdeButton, false);
 		}
@@ -1544,6 +1593,7 @@ public class MainActivity extends DoraSDLActivity {
 			reloadButton.setVisibility(View.GONE);
 			applyOverlayButtonStyle(reloadButton, false);
 		}
+		if (runtime || !sideMenuExpanded) collapseSideMenu();
 	}
 
 	private int dp(int value) {
