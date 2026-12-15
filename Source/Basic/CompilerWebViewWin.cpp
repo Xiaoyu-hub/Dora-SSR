@@ -702,6 +702,11 @@ void Application::setIDEWebView(const std::string& requestedAction) {
 					}).Get(), &token);
 					ideView->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([generation](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* args) -> HRESULT {
 						if (generation == ideGeneration) {
+							ideActiveRun.clear();
+							ideResourcesRequested = false;
+							ideLayout();
+							KillTimer(ideWindow, ideMenuTimer);
+							ShowWindow(ideMenu, SW_HIDE);
 							ideLoaded = false; ideState("failed", "Web IDE process failed; reload to reconnect.");
 							COREWEBVIEW2_PROCESS_FAILED_KIND kind;
 							if (SUCCEEDED(args->get_ProcessFailedKind(&kind)) && kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {

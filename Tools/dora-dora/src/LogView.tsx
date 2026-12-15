@@ -966,7 +966,7 @@ const LogView = memo((props: LogViewProps) => {
 				</form>
 				<Box sx={{
 					display: "grid",
-					gridTemplateColumns: portraitLayout ? "repeat(4, minmax(0, 1fr))" : "repeat(4, auto)",
+					gridTemplateColumns: `repeat(${runtimeResources ? 3 : 4}, ${portraitLayout ? "minmax(0, 1fr)" : "auto"})`,
 					width: portraitLayout ? "100%" : "auto",
 					flexShrink: 0,
 					minWidth: 0,

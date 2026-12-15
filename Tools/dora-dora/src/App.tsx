@@ -5029,6 +5029,7 @@ export default function PersistentDrawerLeft() {
 
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.isComposing || event.keyCode === 229) return;
+		if (nativeRun && resourceRun?.runId === nativeRun.runId) return;
 		if (disconnected) {
 			return;
 		}

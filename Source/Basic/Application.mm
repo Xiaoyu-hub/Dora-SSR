@@ -552,6 +552,8 @@ static NSString* ideEditingShortcutScript() {
 }
 - (void)webViewWebContentProcessDidTerminate:(WKWebView*)view {
  if (view != _view) return;
+	_activeRun = nil; _resourcesRequested = NO;
+	[self updateControls]; [self collapseMenu];
 	_loaded = NO;
 	ideState(@"failed", @"Web IDE process terminated; reload to reconnect.");
 }
