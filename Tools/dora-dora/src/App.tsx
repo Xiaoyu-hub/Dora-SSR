@@ -8,12 +8,11 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 import React, { ChangeEvent, Suspense, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Box from '@mui/material/Box';
-import Toolbar from '@mui/material/Toolbar';
+import Menu from '@mui/material/Menu';
+import { LuPanelLeftClose, LuPanelLeftOpen, LuPackage, LuHouse, LuSettings2, LuChevronDown, LuSearch } from 'react-icons/lu';
+import { BsTerminal } from 'react-icons/bs';
 import CssBaseline from '@mui/material/CssBaseline';
 import IconButton from '@mui/material/IconButton';
-import Fullscreen from '@mui/icons-material/Fullscreen';
-import FullscreenExit from '@mui/icons-material/FullscreenExit';
-import CloseIcon from '@mui/icons-material/Close';
 import type * as Monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
 import FileTree, { TreeDataType, TreeMenuEvent } from "./FileTree";
 import FileTabBar, { TabMenuEvent, TabStatus } from './FileTabBar';
@@ -23,12 +22,21 @@ import DialogTitle from '@mui/material/DialogTitle';
 import { AlertColor, Button, Collapse, DialogActions, DialogContent, DialogContentText, InputAdornment, TextField, Container, Link, Typography, Checkbox, FormControlLabel, Tooltip, Stack, MenuItem } from '@mui/material';
 import NewFileDialog, { DoraFileType } from './NewFileDialog';
 import logo from './logo.svg';
+import {flushSync} from 'react-dom';
+import Startup from './Startup';
 import EngineUpdate from './EngineUpdate';
 import { TransitionGroup } from 'react-transition-group';
 import * as Service from './Service';
 import { uploadFile } from './UploadFile';
+import ProjectCreationAgent from './ProjectCreationAgent';
+import luaCover from './template-lua.png';
+import tsCover from './template-ts.png';
+import yueCover from './template-yue.png';
+import tsxCover from './template-tsx.png';
+import tealCover from './template-teal.png';
+import { LuArrowLeft, LuX } from 'react-icons/lu';
 import { EditorDebounce } from './EditorDebounce';
-import { AppBar, DrawerHeader, Entry, Main, PlayControl, PlayControlMode, StyledStack } from './Frame';
+import { Entry, Main, PlayControlMode, StyledStack } from './Frame';
 import { Color } from './Theme';
 import { MacScrollbar } from 'mac-scrollbar';
 import 'mac-scrollbar/dist/mac-scrollbar.css';
@@ -47,18 +55,19 @@ import * as Yarn from './YarnConvert';
 import type { CodeWireData } from './CodeWire';
 import { AutoTypings } from './3rdParty/monaco-editor-auto-typings';
 import { TbSwitchVertical } from "react-icons/tb";
-import SearchIcon from '@mui/icons-material/Search';
 import KeyboardShortcuts from './KeyboardShortcuts';
-import BottomLog from './BottomLog';
+import EditorPanels from './EditorPanels';
 import Modal from '@mui/material/Modal';
 import { EditorTheme, setInferDefinitionCommand } from './EditorRuntimeState';
 import CodeIcon from '@mui/icons-material/Code';
 import AccountTreeIcon from '@mui/icons-material/AccountTree';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import FolderOpenIcon from '@mui/icons-material/FolderOpen';
-import FormatListBulletedIcon from '@mui/icons-material/FormatListBulleted';
 import EngineConfigDialog, { type EngineConfigTab } from './EngineConfigDialog';
 import ProjectWorkspacePanel from './ProjectWorkspacePanel';
+import ProjectHome from './ProjectHome';
+import HomeTools from './HomeTools';
+import Community from './Community';
 import { createEmptyActionDocument, writeLegacyModel } from './ActionEditor';
 import { createParticleDocument, writeParticleDocumentToXml } from './ParticleEditor';
 import { LogFixRequest } from './LogFix';
@@ -172,6 +181,9 @@ window.onbeforeunload = (event: BeforeUnloadEvent) => {
 const isChildFolder = (child: string, parent: string) => {
 	return isPathWithin(child, parent, path);
 };
+
+const projectRootsUnder = (games: Service.EntryLaunchInfo[], root: string) =>
+	[...new Set(games.filter(entry => entry.asProj && isChildFolder(entry.file, root)).map(entry => path.dirname(entry.file)))];
 
 const normalizeBatchPaths = (keys: string[]) => {
 	const sorted = [...new Set(keys)].sort((a, b) => a.length - b.length);
@@ -444,7 +456,7 @@ interface Modified {
 	blocklyCode?: string;
 };
 
-type FolderProjectType = "TypeScript" | "TSX" | "Teal" | "Lua" | "YueScript" | GodotProjectType;
+export type FolderProjectType = "TypeScript" | "TSX" | "Teal" | "Lua" | "YueScript" | GodotProjectType;
 
 const folderProjectTypes: FolderProjectType[] = ["TypeScript", "TSX", "Teal", "Lua", "YueScript", "Godot 2D", "Godot 3D"];
 
@@ -744,13 +756,17 @@ export default function PersistentDrawerLeft() {
 	const alertTimersRef = useRef(new Map<string, number>());
 	const [isWaSaving, setIsWaSaving] = useState(false);
 	const [drawerOpen, setDrawerOpen] = useState(() => window.innerWidth >= narrowSplitBreakpoint);
-	const [tabIndex, setTabIndex] = useState<number | null>(null);
+	const [activeIndex, setTabIndex] = useState<number | null>(null);
 	const [files, setFiles] = useState<EditingFile[]>([]);
 
 	const [treeData, setTreeData] = useState<TreeDataType[]>([]);
 	const [expandedKeys, setExpandedKeys] = useState<string[]>([]);
 	const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 	const [treeScrollRequest, setTreeScrollRequest] = useState(0);
+	const [viewRoot, setViewRoot] = useState<string | null>(null);
+	const tabIndex = activeIndex !== null && files[activeIndex] && (!viewRoot || isChildFolder(files[activeIndex].key, viewRoot))
+		? activeIndex : null;
+	const [fileViewRoot, setFileViewRoot] = useState<string | null>(null);
 	const [selectedNode, setSelectedNode] = useState<TreeDataType | null>(null);
 	const [audioPreview, setAudioPreview] = useState<AudioPreviewState | null>(null);
 	const [multiSelectMode, setMultiSelectMode] = useState(false);
@@ -769,6 +785,7 @@ export default function PersistentDrawerLeft() {
 			cancelable?: boolean,
 			selectable?: boolean,
 			confirmed?: () => void,
+			cancelled?: () => void,
 		} | null>(null);
 
 	const [fileInfo, setFileInfo] = useState<
@@ -778,13 +795,15 @@ export default function PersistentDrawerLeft() {
 			name: string,
 			ext: string,
 			project?: boolean,
+			homeProject?: boolean,
+			templateOnly?: boolean,
 			projectType?: FolderProjectType,
 			godotFileType?: GodotFileType,
 		} | null>(null);
+	const [projectCreationStarted, setProjectCreationStarted] = useState(false);
 	const [firstProjectTourOpen, setFirstProjectTourOpen] = useState(false);
 	const [firstProjectTourCurrent, setFirstProjectTourCurrent] = useState<FirstProjectTourStepValue>(FirstProjectTourStep.Welcome);
 	const [firstProjectTourCreating, setFirstProjectTourCreating] = useState(false);
-	const [firstProjectTourCompleted, setFirstProjectTourCompleted] = useState(Info.webIDETourCompleted);
 	const [firstProjectTourFile, setFirstProjectTourFile] = useState<string | null>(null);
 
 	const [jumpToFile, setJumpToFile] = useState<{
@@ -813,24 +832,39 @@ export default function PersistentDrawerLeft() {
 		setEngineConfigTab("agent");
 		setOpenEngineConfig(true);
 	};
-	const [toolEntries, setToolEntries] = useState<Service.EntryLaunchInfo[]>([]);
+	const [allTools, setToolEntries] = useState<Service.EntryLaunchInfo[]>([]);
+	const toolEntries = useMemo(() => allTools.filter(entry => entry.name !== 'ResourceDownloader'), [allTools]);
 	const [gameEntries, setGameEntries] = useState<Service.EntryLaunchInfo[]>([]);
+	const [homeOpen, setHomeOpen] = useState(() => !new URLSearchParams(window.location.search).has('file'));
+	const [homePage, setHomePage] = useState<'projects' | 'tools' | 'community'>('projects');
+	const homeOpenRef = useRef(homeOpen);
+	homeOpenRef.current = homeOpen;
+	const switchWorkspace = useCallback((home: boolean) => {
+		if (homeOpenRef.current === home || !document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			setHomeOpen(home);
+			return;
+		}
+		const root = document.documentElement;
+		const transition = document.startViewTransition(() => {
+			root.dataset.workspace = home ? 'home' : 'editor';
+			flushSync(() => setHomeOpen(home));
+		});
+		void transition.finished.finally(() => { delete root.dataset.workspace; });
+	}, []);
 	const entriesLoadedRef = useRef(false);
+	const [initialEntriesPending, setInitialEntriesPending] = useState(true);
+	const [showStartup, setShowStartup] = useState(homeOpen);
 	const entryLoadPromiseRef = useRef<Promise<Service.EntryListResponse | null> | null>(null);
 	const [entryView, setEntryView] = useState<"tool" | "game">("game");
 	const [entryFilter, setEntryFilter] = useState("");
-	const [drawerWidth, setDrawerWidth] = useState(Math.max(170, Info.drawerWidth ?? 300));
+	const [drawerWidth, setDrawerWidth] = useState(Math.max(170, Info.drawerWidth ?? 232));
 	const [isResizing, setIsResizing] = useState(false);
 	const [winSize, setWinSize] = useState(syncViewportSize);
 	const windowWidthRef = useRef(winSize.width);
 	const viewportHeightRef = useRef(winSize.height);
 	const activeLayoutFile = tabIndex !== null ? files.at(tabIndex) : undefined;
 	const compactViewportLayout = winSize.width < compactAgentWidthBreakpoint || winSize.height < compactAgentHeightBreakpoint;
-	const compactAgentLayout = compactViewportLayout
-		&& activeLayoutFile !== undefined
-		&& (activeLayoutFile.workspaceView ?? "agent") === "agent";
-	const appBarHeight = compactAgentLayout ? 40 : 48;
-	const statusBarHeight = compactAgentLayout ? 0 : compactViewportLayout ? 36 : 26;
+	const [projectMenu, setProjectMenu] = useState<HTMLElement | null>(null);
 	const narrowLayout = winSize.width < narrowSplitBreakpoint;
 	const effectiveDrawerWidth = narrowLayout
 		? Math.floor(winSize.width * 0.82)
@@ -838,10 +872,14 @@ export default function PersistentDrawerLeft() {
 	const drawerToggleLabel = narrowLayout
 		? t(drawerOpen ? "action.closeResourcePanel" : "action.openResourcePanel")
 		: t(drawerOpen ? "action.enterEditorFullscreen" : "action.exitEditorFullscreen");
-	const editorWidth = winSize.width - (drawerOpen && !narrowLayout ? drawerWidth : 0);
-	const editorHeight = winSize.height - appBarHeight - statusBarHeight;
-	const showFullLogo = drawerWidth > 235;
-	const onSplitterResizeEnd = useCallback((sizes: number[]) => {
+	const [editorSize, setEditorSize] = useState({width: 800, height: 600});
+	const onEditorResize = useCallback((size: {width: number; height: number}) => {
+		if (size.width <= 0 || size.height <= 0) return;
+		setEditorSize(old => old.width === size.width && old.height === size.height ? old : size);
+	}, []);
+		const editorWidth = editorSize.width;
+	const editorHeight = editorSize.height;
+		const onSplitterResizeEnd = useCallback((sizes: number[]) => {
 		setIsResizing(false);
 		if (!drawerOpen || sizes[0] === undefined) return;
 		const nextWidth = Math.max(170, Math.round(sizes[0]));
@@ -853,7 +891,7 @@ export default function PersistentDrawerLeft() {
 	}, [drawerOpen]);
 
 	const [openLog, setOpenLog] = useState<{ title: string, stopOnClose: boolean } | null>(null);
-	const [openBottomLog, setOpenBottomLog] = useState(false);
+	const [runPreviewRoot, setRunPreviewRoot] = useState<string>();
 	const [waitForSave, setWaitForSave] = useState(false);
 	const pendingSaveKeys = useRef(new Set<string>());
 	const [isEditorActioning, setIsEditorActioning] = useState(false);
@@ -1193,30 +1231,61 @@ export default function PersistentDrawerLeft() {
 
 
 
+	const entryRoot = treeData[0]?.key;
 	const loadEntries = useCallback((refresh = false) => {
+		if (!entryRoot) return Promise.resolve(null);
 		if (!refresh && entriesLoadedRef.current) return Promise.resolve(null);
 		if (!refresh && entryLoadPromiseRef.current !== null) return entryLoadPromiseRef.current;
-		const request = Service.entryList(refresh).then((res) => {
-			if (res.success) {
-				setToolEntries(res.tools ?? []);
-				setGameEntries(res.games ?? []);
+		const request = Promise.all([
+			Service.entryList(refresh),
+			Service.assetFiles(entryRoot).catch(() => null),
+		]).then(([res, assets]) => {
+			if (res.success && entryLoadPromiseRef.current === request) {
+				const games = Array.isArray(res.games) ? [...res.games] : [];
+				const tools = Array.isArray(res.tools) ? res.tools : [];
+				// The launcher can omit projects whose TypeScript entry has not been compiled.
+				const roots = new Set([...games, ...tools].map(entry => path.dirname(entry.file)));
+				const assetFiles = assets?.success && Array.isArray(assets.files) ? assets.files : [];
+				for (const file of assetFiles) {
+					if (!/^init\.(tsx?|lua|yue|tl|xml|wasm)$/i.test(path.basename(file))) continue;
+					const root = path.dirname(file);
+					const parent = path.dirname(root);
+					if (roots.has(root) || (parent !== entryRoot && parent !== path.join(entryRoot, "Download")) || path.basename(root).startsWith(".")) continue;
+					roots.add(root);
+					games.push({ name: path.basename(root), file: file.slice(0, -path.extname(file).length), asProj: true, kind: "game" });
+				}
+				const banners = new Set(assetFiles.filter(file => /[\\/]banner\.(jpg|png)$/.test(file)));
+				for (const game of games) {
+					const root = path.dirname(game.file);
+					const banner = ['.dora/banner.jpg', '.dora/banner.png', 'Image/banner.jpg', 'Image/banner.png']
+						.map(name => path.join(root, name)).find(file => banners.has(file));
+					if (banner) game.banner = Service.addr('/' + path.relative(entryRoot, banner).split(/[\\/]/).map(encodeURIComponent).join('/'));
+				}
+				setToolEntries(tools);
+				setGameEntries(games);
 				entriesLoadedRef.current = true;
 			}
 			return res;
 		}).catch(() => {
 			return null;
 		}).finally(() => {
-			entryLoadPromiseRef.current = null;
+			if (entryLoadPromiseRef.current === request) {
+				entryLoadPromiseRef.current = null;
+				setInitialEntriesPending(false);
+			}
 		});
 		entryLoadPromiseRef.current = request;
 		return request;
-	}, []);
+	}, [entryRoot]);
 	const visibleEntries = useMemo(() => {
 		const entries = entryView === "tool" ? toolEntries : gameEntries;
 		const filter = entryFilter.trim().toLowerCase();
 		if (filter.length === 0) return entries;
 		return entries.filter((entry) => entry.name.toLowerCase().includes(filter));
 	}, [entryFilter, entryView, gameEntries, toolEntries]);
+	useEffect(() => {
+		if (homeOpen) void loadEntries(true);
+	}, [homeOpen, loadEntries]);
 
 	useEffect(() => {
 		let viewportUpdateTimer: number | undefined;
@@ -1224,7 +1293,7 @@ export default function PersistentDrawerLeft() {
 			viewportUpdateTimer = undefined;
 			syncViewportSize(nextSize);
 			if (
-				windowWidthRef.current >= narrowSplitBreakpoint &&
+				!multiSelectMode && windowWidthRef.current >= narrowSplitBreakpoint &&
 				nextSize.width < narrowSplitBreakpoint
 			) {
 				setDrawerOpen(false);
@@ -1255,7 +1324,7 @@ export default function PersistentDrawerLeft() {
 				window.clearTimeout(viewportUpdateTimer);
 			}
 		};
-	}, []);
+	}, [multiSelectMode]);
 
 	useEffect(() => {
 		if (Info.version === undefined) {
@@ -1264,6 +1333,7 @@ export default function PersistentDrawerLeft() {
 		}
 		addAlert(t("alert.platform", { platform: Info.platform }), "success");
 		document.addEventListener("keydown", (event: KeyboardEvent) => {
+			if (homeOpenRef.current) return;
 			if (event.isComposing || event.keyCode === 229) return;
 			if (event.key === "Escape") {
 				setKeyEvent(event);
@@ -1341,6 +1411,18 @@ export default function PersistentDrawerLeft() {
 	writablePath = treeData.at(0)?.key ?? "";
 	assetPath = treeData.at(0)?.children?.at(0)?.key ?? "";
 
+	// Preserve the canonical tree: only presentation and operation defaults are scoped.
+	const canonicalRoot = treeData.at(0);
+	const scopeRoot = canonicalRoot && viewRoot ? findTreeNode(canonicalRoot, viewRoot) : canonicalRoot;
+	const scopePath = scopeRoot?.key ?? viewRoot ?? writablePath;
+	const scopePathRef = useRef(scopePath);
+	scopePathRef.current = scopePath;
+	// Keep FileTree's active drag selection alive across checked-key updates.
+	const displayTree = useMemo(() => scopeRoot ? [scopeRoot === canonicalRoot
+		? { ...scopeRoot, children: scopeRoot.children?.filter(node => !node.builtin) }
+		: scopeRoot] : [], [scopeRoot, canonicalRoot]);
+	const defaultTarget = selectedNode && isChildFolder(selectedNode.key, scopePath) ? selectedNode : scopeRoot;
+
 	const getWorkspaceDisplayPath = (targetPath: string, trailingSep = false) => {
 		const builtin = assetPath !== "" && isChildFolder(targetPath, assetPath);
 		const basePath = builtin ? assetPath : writablePath;
@@ -1411,12 +1493,15 @@ export default function PersistentDrawerLeft() {
 		setDrawerOpen(open => !open);
 	};
 
-	const changeWorkspace = async (action: "choose" | "default") => {
+	const changeWorkspace = async (action: "choose" | "default", enterAfterReload = false) => {
 		setWorkspaceChanging(true);
 		setWorkspaceChangeError(null);
 		try {
 			const result = await Service.workspace(action);
-			if (result.success) workspaceRefreshPending.current = true;
+			if (result.success) {
+				workspaceRefreshPending.current = true;
+				if (enterAfterReload) history.replaceState({ ...history.state, enterWorkspace: true }, "");
+			}
 			if (!result.success && !result.cancelled) {
 				setWorkspaceChangeError(result.code === "WEB_IDE_CONNECTED" ? "settings.webIDEConnected"
 					: result.code === "INVALID_WORKSPACE" ? "settings.invalidWorkspace" : "settings.changeFailed");
@@ -1443,9 +1528,14 @@ export default function PersistentDrawerLeft() {
 		}
 	}, [files, revealTreeNode, tabIndex]);
 
-	const tabBarOnChange = useCallback((newValue: number) => {
-		switchTab(newValue, files[newValue]);
-	}, [switchTab, files]);
+	// Keep editors mounted. Only the tab bar and its commands use project-local indices.
+	const visibleTabs = useMemo(() => viewRoot
+		? files.filter(file => isChildFolder(file.key, viewRoot))
+		: files, [files, viewRoot]);
+	const tabBarOnChange = useCallback((index: number) => {
+		const file = visibleTabs[index];
+		if (file) void switchTab(files.indexOf(file), file);
+	}, [switchTab, files, visibleTabs]);
 
 	const currentFile = tabIndex !== null ? files.at(tabIndex) : undefined;
 	const currentFileKey = currentFile?.key;
@@ -1533,7 +1623,7 @@ export default function PersistentDrawerLeft() {
 	const openAgentSessionTab = useCallback(async (
 		targetPath: string,
 		isDir: boolean,
-		options?: { silentWhenNotFound?: boolean; }
+		options?: { silentWhenNotFound?: boolean; initialPrompt?: string; split?: boolean; }
 	) => {
 		const rootRes = await Service.agentProjectRoot({ path: targetPath, isDir });
 		if (!rootRes.success) {
@@ -1563,10 +1653,11 @@ export default function PersistentDrawerLeft() {
 				title: normalizedTitle,
 				folder: true,
 				agentSessionId: createRes.session.id,
+				...(options?.initialPrompt !== undefined ? {agentInitialPrompt: options.initialPrompt} : {}),
 				workspaceView: "agent",
 			};
-			setFiles(prev => prev.map((file, index) => index === existingIndex ? updatedFile : file));
-			switchTab(existingIndex, updatedFile);
+			setFiles(prev => prev.map(file => file.key === tabKey ? updatedFile : file));
+			if (!options?.split) switchTab(existingIndex, updatedFile);
 			return true;
 		}
 		const newFile: EditingFile = {
@@ -1578,11 +1669,12 @@ export default function PersistentDrawerLeft() {
 			status: "normal",
 			onMount: () => { },
 			agentSessionId: createRes.session.id,
+				...(options?.initialPrompt !== undefined ? {agentInitialPrompt: options.initialPrompt} : {}),
 			workspaceView: "agent",
 		};
 		setFiles(prev => {
 			const next = [...prev, newFile];
-			switchTab(next.length - 1, newFile);
+			if (!options?.split) switchTab(next.length - 1, newFile);
 			return next;
 		});
 		return true;
@@ -1595,7 +1687,6 @@ export default function PersistentDrawerLeft() {
 				throw new Error("Failed to persist the Web IDE tour status");
 			}
 			Info.webIDETourCompleted = true;
-			setFirstProjectTourCompleted(true);
 			return true;
 		} catch {
 			addAlert(t("onboarding.saveFailed"), "error");
@@ -1637,7 +1728,6 @@ export default function PersistentDrawerLeft() {
 
 	const onFixLog = useCallback(async (request: LogFixRequest) => {
 		setOpenLog(null);
-		setOpenBottomLog(false);
 		if (currentFile === undefined) {
 			addAlert(t("log.fixNoProject"), "info");
 			return;
@@ -2331,8 +2421,13 @@ export default function PersistentDrawerLeft() {
 	}, [addAlert, checkFileReadonly, onEditorDidMount, t]);
 
 	const openEditingInfoFiles = useCallback((editingInfo: Service.EditingInfo) => {
-		let targetIndex = editingInfo.index;
-		return Promise.all(editingInfo.files.map(async (file, i) => {
+		// Older sessions could persist both a folder and its Dora tab with the same key.
+		const tabs = new Map<string, Service.EditingInfo['files'][number]>();
+		for (const file of editingInfo.files) {
+			if (!tabs.has(file.key) || file.agentSessionId !== undefined) tabs.set(file.key, file);
+		}
+		const targetKey = editingInfo.files[editingInfo.index]?.key;
+		return Promise.all([...tabs.values()].map(async (file, i) => {
 			try {
 				const newFile = await openFile(file.key, file.title, file.folder);
 				newFile.position = file.position;
@@ -2364,12 +2459,8 @@ export default function PersistentDrawerLeft() {
 				}
 			});
 			setFiles(result);
-			if (targetIndex >= result.length) {
-				targetIndex = result.length - 1;
-			}
-			if (targetIndex < 0) {
-				targetIndex = 0;
-			}
+			const restored = result.findIndex(file => file.key === targetKey);
+			const targetIndex = restored >= 0 ? restored : Math.max(0, Math.min(editingInfo.index, result.length - 1));
 			await switchTab(targetIndex, result[targetIndex]);
 		}).catch(() => {
 			addAlert(t("alert.open"), "error");
@@ -2428,6 +2519,7 @@ export default function PersistentDrawerLeft() {
 
 	useEffect(() => {
 		const handleOpenFile = (message: Service.OpenFileMessage) => {
+			setHomeOpen(false);
 			if (message.file === "") return;
 			openFileInTab(
 				message.file,
@@ -2642,12 +2734,13 @@ export default function PersistentDrawerLeft() {
 			const activeView = activeFile?.workspaceView ?? (activeFile?.agentSessionId !== undefined ? "agent" : undefined);
 			const activeSessionTabOpen = activeView === "agent"
 				&& (activeFile?.agentSessionId === session.id || activeFile?.agentSessionId === session.rootSessionId);
-			if (activeSessionTabOpen) {
+			if (activeSessionTabOpen && !homeOpenRef.current) {
 				return;
 			}
 			addAlert(t("alert.agentTaskDone", { title: session.title }), "info", false, {
 				label: t("agent.open"),
 				onClick: () => {
+					setHomeOpen(false);
 					void openAgentSessionTab(session.projectRoot, true);
 				},
 			});
@@ -2809,14 +2902,29 @@ export default function PersistentDrawerLeft() {
 		};
 	}, []);
 
-	const onPlayControlRun = useCallback(async (mode: "Run" | "Run This", noLog?: boolean, bottomLog?: boolean) => {
+	const confirmRun = useCallback(async (file: string, projectRoot: string | undefined, asProj: boolean, launch: () => void, cancelled?: () => void) => {
+		const status = await Service.runStatus();
+		if (!status.success) { addAlert(status.message ?? t("agent.runStatusFailed"), "error"); cancelled?.(); return; }
+		const sameTarget = status.running && (asProj
+			? status.kind === "project" && status.projectRoot === projectRoot
+			: status.kind === "file" && status.fileName === file.slice(0, file.length - path.extname(file).length));
+		if (status.running && !sameTarget) {
+			setPopupInfo({title: t("shell.replaceRun"), msg: t("shell.replaceRunMessage", {title: status.entryName ?? status.fileName ?? status.projectRoot}), cancelable: true, confirmed: launch, cancelled});
+		} else launch();
+	}, [addAlert, t]);
+
+	const onPlayControlRun = useCallback(async (mode: "Run" | "Run This", { noLog, projectPath }: { noLog?: boolean; projectPath?: string }) => {
+		if (isProjectBuilding) { addAlert(t("alert.waitForJob"), "info"); return; }
 		if (isEditorActioning) {
 			return;
 		}
 		let key: string | null = null;
 		let title: string | null = null;
 		let dir = false;
-		if (tabIndex !== null) {
+		const scopedProject = mode === "Run" && viewRoot && gameEntries.some(entry => path.dirname(entry.file) === viewRoot) ? viewRoot : undefined;
+		const explicitProject = projectPath ?? scopedProject;
+		if (explicitProject) { key = explicitProject; title = path.basename(explicitProject); dir = true; }
+		else if (tabIndex !== null) {
 			const file = files.at(tabIndex);
 			if (file !== undefined) {
 				key = file.key;
@@ -2897,36 +3005,42 @@ export default function PersistentDrawerLeft() {
 						return;
 					}
 				}
-				setOpenBottomLog(bottomLog ?? false);
-				Service.run({ file: key, asProj }).then((res) => {
-					if (res.success) {
-						addAlert(t("alert.run", { title: res.target ?? title }), "success");
-						if (!noLog) setOpenLog({
-							title: res.target ?? title ?? "Running",
-							stopOnClose: true
-						});
-					} else {
-						addAlert(t("alert.runFailed", { title: res.target ?? title }), "error");
-					}
-					if (!noLog && res.err !== undefined) {
-						setPopupInfo({
-							title: res.target ?? title ?? "",
-							msg: res.err,
-							raw: true
-						});
-					}
-				}).catch(() => {
-					addAlert(t("alert.runFailed", { title }), "error");
-				})
+				const runTarget = key;
+				const launch = () => {
+					Service.run({ file: runTarget, asProj }).then((res) => {
+						if (res.success) {
+							addAlert(t("alert.run", { title: res.target ?? title }), "success");
+						} else {
+							addAlert(t("alert.runFailed", { title: res.target ?? title }), "error");
+						}
+						if (!noLog && res.err !== undefined) {
+							setPopupInfo({
+								title: res.target ?? title ?? "",
+								msg: res.err,
+								raw: true
+							});
+						}
+					}).catch(() => {
+						addAlert(t("alert.runFailed", { title }), "error");
+					});
+				};
+				await confirmRun(runTarget, rootRes.projectRoot, asProj, launch);
 				return;
 			}
 		}
 		addAlert(t("alert.runFailed", { title }), "info");
-	}, [addAlert, files, getRunningAgentSessionForProject, tabIndex, t, selectedNode, isEditorActioning]);
+	}, [addAlert, files, getRunningAgentSessionForProject, tabIndex, t, selectedNode, isEditorActioning, isProjectBuilding, viewRoot, gameEntries, confirmRun]);
 
 	const onLaunchToolEntry = useCallback((entry: Service.EntryLaunchInfo) => {
 		if (entry.kind === "tool" && entry.name === "SelfUpdater") { setEngineUpdateOpen(true); return; }
-		Service.run({ file: entry.file, asProj: entry.asProj }).then((res) => {
+		// Tool scripts can share their extensionless names with support directories.
+		const launch = async () => {
+			const lua = entry.file + '.lua';
+			const file = !entry.asProj && !path.extname(entry.file) && await Service.exist({file: lua}).then(res => res.success, () => false)
+				? lua : entry.file;
+			return Service.run({ file, asProj: entry.asProj });
+		};
+		const runTool = () => launch().then((res) => {
 			if (res.success) {
 				addAlert(t("alert.run", { title: res.target ?? entry.name }), "success");
 			} else {
@@ -2942,7 +3056,8 @@ export default function PersistentDrawerLeft() {
 		}).catch(() => {
 			addAlert(t("alert.runFailed", { title: entry.name }), "error");
 		});
-	}, [addAlert, t]);
+		void confirmRun(entry.file, path.dirname(entry.file), entry.asProj, runTool);
+	}, [addAlert, t, confirmRun]);
 
 	const onOpenEntryWorkDir = useCallback(async (entry: Service.EntryLaunchInfo) => {
 		const workDir = path.dirname(entry.file);
@@ -2952,6 +3067,51 @@ export default function PersistentDrawerLeft() {
 		openFileInTab(workDir, path.basename(workDir), true);
 	}, [openAgentSessionTab, openFileInTab]);
 
+	const enterFileWorkspace = useCallback(async (directory: string, openFolderTab = true) => {
+		switchWorkspace(false);
+		setViewRoot(directory);
+		setTabIndex(null);
+		if (!isChildFolder(directory, assetPath)) setFileViewRoot(directory);
+		setCheckedKeys([]);
+		setSelectedKeys([directory]);
+		setSelectedNode(null);
+		setDrawerOpen(true);
+		setLeftDockTab('explorer');
+		await revealTreeNode(directory);
+		const root = treeDataRef.current.at(0);
+		const node = root ? findTreeNode(root, directory) : null;
+		if (node) {
+			await loadTreeNode(node);
+			setSelectedNode(node);
+			setExpandedKeys(keys => appendExpandedKey(keys, directory));
+		}
+		if (openFolderTab && !isChildFolder(directory, assetPath)) openFileInTab(directory, path.basename(directory), true);
+	}, [loadTreeNode, openFileInTab, revealTreeNode, switchWorkspace]);
+
+	const enterProject = async (entry: Service.EntryLaunchInfo) => {
+		await enterFileWorkspace(path.dirname(entry.file), false);
+		await onOpenEntryWorkDir(entry);
+	};
+
+	const runProject = (root: string) => {
+		setSplitAgentKey(undefined);
+		setRunPreviewRoot(root);
+		void enterFileWorkspace(root);
+	};
+
+	const refreshCommunityProjects = useCallback(async () => {
+		await Promise.all([loadAssets(), loadEntries(true)]);
+	}, [loadAssets, loadEntries]);
+
+	// The native chooser can reload this page or reconnect the current one.
+	useEffect(() => {
+		const root = treeData.at(0);
+		if (!root || workspaceRefreshPending.current || !history.state?.enterWorkspace) return;
+		history.replaceState({ ...history.state, enterWorkspace: false }, "");
+		void enterFileWorkspace(root.key);
+	}, [treeData, enterFileWorkspace]);
+
+	const failedCompiles = useRef(new Set<string>());
 	const saveFileInTab = useCallback((file: EditingFile, preview: boolean) => {
 		return new Promise<EditingFile[]>((resolve, reject) => {
 			const saveFile = (extraFile?: EditingFile) => {
@@ -2970,6 +3130,8 @@ export default function PersistentDrawerLeft() {
 							if (file.contentModified === contentModified) file.contentModified = null;
 							const ext = path.extname(file.key).toLowerCase();
 							if (ext === '.yue' || ext === '.tl' || ext === '.xml') {
+								if (res.resultCodes === undefined) failedCompiles.current.add(file.key);
+								else failedCompiles.current.delete(file.key);
 								const { key } = file;
 								const extname = path.extname(key);
 								const name = path.basename(key, extname);
@@ -3015,8 +3177,7 @@ export default function PersistentDrawerLeft() {
 										if (line.search(/\bclear\b/) >= 0) {
 											Service.clearLog();
 										}
-										const bottomLog = line.search(/\bnolog\b/) < 0;
-										onPlayControlRun("Run This", true, bottomLog);
+										onPlayControlRun("Run This", { noLog: true });
 									} else {
 										index = contentModified.search(/@preview-project on\b/);
 										if (preview && index >= 0) {
@@ -3028,8 +3189,7 @@ export default function PersistentDrawerLeft() {
 											if (line.search(/\bclear\b/) >= 0) {
 												Service.clearLog();
 											}
-											const bottomLog = line.search(/\bnolog\b/) < 0;
-											onPlayControlRun("Run", true, bottomLog);
+											onPlayControlRun("Run", { noLog: true });
 										}
 									}
 									break;
@@ -3132,6 +3292,8 @@ export default function PersistentDrawerLeft() {
 						try {
 							const res = await transpileTypescript(key, contentModified);
 							const { luaCode, success, diagnostics, extraError } = res;
+							if (!success || luaCode === undefined) failedCompiles.current.add(key);
+							else failedCompiles.current.delete(key);
 							if (!success) {
 								if (extraError) {
 									addAlert(t("alert.failedTS"), "error", true);
@@ -3169,6 +3331,7 @@ export default function PersistentDrawerLeft() {
 							});
 						} catch (error) {
 							console.error("failed to transpile TypeScript file", error);
+							failedCompiles.current.add(key);
 							addAlert(t("alert.failedTS"), "error", true);
 							saveFile();
 						}
@@ -3185,7 +3348,7 @@ export default function PersistentDrawerLeft() {
 			return false;
 		}
 		isSaving = true;
-		const filesToSave = files.filter(file => file.contentModified !== null);
+		const filesToSave = visibleTabs.filter(file => file.contentModified !== null);
 		try {
 			const filesChanged = await Promise.all(filesToSave.map(file => {
 				return saveFileInTab(file, false);
@@ -3202,71 +3365,36 @@ export default function PersistentDrawerLeft() {
 			isSaving = false;
 			return false;
 		}
-	}, [saveFileInTab, files]);
+	}, [saveFileInTab, visibleTabs]);
 
-	const closeCurrentTab = useCallback(() => {
-		if (tabIndex !== null) {
-			let currentIndex = tabIndex;
-			const closeTab = () => {
-				const newFiles = files.filter((_, index) => index !== currentIndex);
-				if (newFiles.length === 0) {
-					switchTab(null);
-				} else {
-					if (currentIndex >= newFiles.length) {
-						currentIndex = newFiles.length - 1;
-					}
-					switchTab(currentIndex, newFiles[currentIndex]);
-				}
-				setFiles(newFiles);
-			};
-			if (files[tabIndex].contentModified !== null) {
-				setPopupInfo({
-					title: t("popup.closingTab"),
-					msg: t("popup.closingNoSave"),
-					cancelable: true,
-					confirmed: closeTab,
-				});
+	const closeTabs = useCallback((targets: EditingFile[]) => {
+		if (!targets.length) return;
+		const closing = new Set(targets);
+		const close = () => {
+			const remaining = files.filter(file => !closing.has(file));
+			setFiles(remaining);
+			if (!currentFile) return;
+			if (!closing.has(currentFile)) {
+				setTabIndex(remaining.indexOf(currentFile));
 				return;
 			}
-			setTimeout(closeTab, 10);
-		}
-	}, [switchTab, t, files, tabIndex]);
-
-	const closeAllTabs = useCallback(() => {
-		const closeTabs = () => {
-			setFiles([]);
-			switchTab(null);
+			const tabs = visibleTabs.filter(file => !closing.has(file));
+			const next = tabs[Math.min(visibleTabs.indexOf(currentFile), tabs.length - 1)];
+			void switchTab(next ? remaining.indexOf(next) : null, next);
 		};
-		if (contentModified) {
+		if (targets.some(file => file.contentModified !== null)) {
 			setPopupInfo({
 				title: t("popup.closingTab"),
 				msg: t("popup.closingNoSave"),
 				cancelable: true,
-				confirmed: closeTabs,
+				confirmed: close,
 			});
-			return;
-		}
-		closeTabs();
-	}, [switchTab, t]);
+		} else close();
+	}, [currentFile, files, switchTab, t, visibleTabs]);
 
-	const closeOtherTabs = useCallback(() => {
-		const closeTabs = () => {
-			const newFiles = files.filter((_, index) => index === tabIndex);
-			setFiles(newFiles);
-			switchTab(0, newFiles[0]);
-		};
-		const otherModified = files.filter((_, index) => index !== tabIndex).find((file) => file.contentModified !== null) !== undefined;
-		if (otherModified) {
-			setPopupInfo({
-				title: t("popup.closingTab"),
-				msg: t("popup.closingNoSave"),
-				cancelable: true,
-				confirmed: closeTabs,
-			});
-			return;
-		}
-		closeTabs();
-	}, [files, switchTab, t, tabIndex]);
+	const onTabClose = useCallback((key: string) => {
+		closeTabs(visibleTabs.filter(file => file.key === key));
+	}, [closeTabs, visibleTabs]);
 
 	const handleAlertClose = () => {
 		if (popupInfo?.confirmed !== undefined) {
@@ -3276,6 +3404,7 @@ export default function PersistentDrawerLeft() {
 	};
 
 	const handleAlertCancel = () => {
+		popupInfo?.cancelled?.();
 		setPopupInfo(null);
 	};
 
@@ -3358,7 +3487,7 @@ export default function PersistentDrawerLeft() {
 		});
 	}, [addAlert, closeAudioPreviewPath, refreshTreeDirectory, t, switchTab, updateCachedFileSearch]);
 
-	const buildTreeData = useCallback(async (data: TreeDataType, { quiet = false, singleProject = false } = {}) => {
+	const buildTreeData = useCallback(async (data: TreeDataType, { quiet = false, singleProject = false, preview = false } = {}) => {
 		const { key } = data;
 		if (checkFileReadonly(key, false)) return false;
 		let built = false;
@@ -3400,6 +3529,7 @@ export default function PersistentDrawerLeft() {
 			let generatedFile = false;
 			for (const item of result.messages ?? []) {
 				if (!item.success) continue;
+				failedCompiles.current.delete(item.file);
 				generatedFile = true;
 				const output = path.join(path.dirname(item.file), path.basename(item.file, path.extname(item.file)) + ".lua");
 				const tab = files.find(file => path.relative(file.key, output) === "" && file.contentModified === null);
@@ -3485,6 +3615,7 @@ export default function PersistentDrawerLeft() {
 					}
 				} else if (ext === '.yue' || ext === '.tl' || ext === '.xml') {
 					const res = await Service.build({ path: key, projectRoot });
+					if (res.success) failedCompiles.current.delete(key);
 					if (!res.success) succeeded = false;
 					built = true;
 					if (res.success) {
@@ -3552,11 +3683,20 @@ export default function PersistentDrawerLeft() {
 							}
 						}
 						if (unit.godot && !await checkGodot(unit.godot)) continue;
+						const sources = preview ? [] : unit.files;
+						if (preview) {
+							// Saving a script already updates its Lua. Only fill gaps or retry failed saves.
+							for (const file of unit.files) {
+								if (!/(?<!\.d)\.(tsx?|yue|tl|xml)$/i.test(file)) continue;
+								const lua = file.slice(0, -path.extname(file).length) + '.lua';
+								if (failedCompiles.current.has(file) || !(await Service.exist({file: lua})).success) sources.push(file);
+							}
+						}
 						const ts = unit.projectRoot
-							? unit.files.filter(file => /(?<!\.d)\.tsx?$/i.test(file) && !checkFileReadonly(file, false))
+							? sources.filter(file => /(?<!\.d)\.tsx?$/i.test(file) && !checkFileReadonly(file, false))
 							: [];
 						const batched = new Set(ts);
-						for (const file of unit.files) {
+						for (const file of sources) {
 							if (!batched.has(file) && getGodotFileLanguage(file) === undefined) {
 								await buildFile(file, true, unit.projectRoot);
 							}
@@ -3593,6 +3733,45 @@ export default function PersistentDrawerLeft() {
 		checkAgent: getRunningAgentSessionForProject,
 		notify: addAlert,
 	});
+	const workspacePackageAction = {
+		...webPackageAction,
+		open: () => webPackageAction.open(viewRoot
+			? {key: viewRoot, title: path.basename(viewRoot), dir: true}
+			: undefined),
+	};
+	const previewRoot = useMemo(() => {
+		if (!viewRoot) return null;
+		const target = selectedKeys[0] ?? currentFileKey;
+		let dir = target && isChildFolder(target, viewRoot) ? target : viewRoot;
+		const roots = new Set(gameEntries.map(entry => path.dirname(entry.file)));
+		while (!roots.has(dir)) {
+			if (dir === viewRoot || path.dirname(dir) === dir) return null;
+			dir = path.dirname(dir);
+		}
+		return dir;
+	}, [viewRoot, selectedKeys, currentFileKey, gameEntries]);
+	const previewProject: import('./GamePreview').PreviewProject | undefined = previewRoot ? {
+		confirmNative: (launch, cancel) => confirmRun(previewRoot, previewRoot, true, launch, cancel),
+		runRequested: runPreviewRoot === previewRoot,
+		onRunHandled: () => setRunPreviewRoot(undefined),
+		root: previewRoot,
+		assetPath,
+		workspace: writablePath,
+		build: async () => {
+			if (isProjectBuilding || isSaving) throw Error(t('alert.waitForJob'));
+			setIsProjectBuilding(true);
+			try {
+				const agent = await getRunningAgentSessionForProject(previewRoot);
+				if (!agent.success) throw Error(agent.message);
+				if (agent.session) throw Error(t('alert.buildProjectAgentRunning', {title:agent.session.title}));
+				if (!await saveAllTabs()) throw Error(t('webPackage.saveFailed'));
+				const target = {key:previewRoot, title:path.basename(previewRoot), dir:true};
+				if (!await buildTreeData(target, {quiet:true, singleProject:true, preview:true})) throw Error(t('player.buildFailed'));
+			} finally {
+				setIsProjectBuilding(false);
+			}
+		},
+	} : undefined;
 
 	const buildCurrentProject = useCallback(async () => {
 		if (isProjectBuilding || isSaving) {
@@ -4044,6 +4223,7 @@ export default function PersistentDrawerLeft() {
 	const handleFilenameClose = (callbacks?: {
 		onCreated?: (openedFile: string) => void;
 		onFailed?: () => void;
+		keepOpen?: boolean;
 	}) => {
 		if (fileInfo && fileInfo.node !== undefined) {
 			const trimmedName = fileInfo.name.trim();
@@ -4213,6 +4393,14 @@ export default function PersistentDrawerLeft() {
 						updateCachedFileSearch(newFile, true);
 					}
 					await refreshTreeDirectory(dir, true);
+					if (initFile !== null) await loadEntries(true);
+					if (initFile !== null && fileInfo.homeProject) {
+						if (callbacks?.keepOpen) {
+							callbacks.onCreated?.(initFile);
+							return;
+						}
+						await enterFileWorkspace(newFile, false);
+					}
 					if (initFile !== null && await openAgentSessionTab(newFile, true)) {
 						callbacks?.onCreated?.(initFile);
 						return;
@@ -4243,7 +4431,7 @@ export default function PersistentDrawerLeft() {
 				});
 			}
 		}
-		setFileInfo(null);
+		if (!callbacks?.keepOpen) setFileInfo(null);
 	};
 
 	const onFilenameChange = (event: ChangeEvent<HTMLTextAreaElement | HTMLInputElement>) => {
@@ -4770,7 +4958,6 @@ export default function PersistentDrawerLeft() {
 	checkFileRef.current = checkFile;
 
 	const onStopRunning = useCallback(() => {
-		setOpenBottomLog(false);
 		if (tabIndex !== null) {
 			const file = files.at(tabIndex);
 			if (file !== undefined) {
@@ -4784,7 +4971,6 @@ export default function PersistentDrawerLeft() {
 						}, 100);
 					}
 					setFiles([...files]);
-					return;
 				}
 			}
 		}
@@ -4847,7 +5033,7 @@ export default function PersistentDrawerLeft() {
 			}
 			switch (mode) {
 				case "Run": case "Run This": {
-					onPlayControlRun(mode, noLog);
+					onPlayControlRun(mode, { noLog });
 					if (
 						mode === "Run"
 						&& firstProjectTourOpen
@@ -4915,46 +5101,11 @@ export default function PersistentDrawerLeft() {
 		switch (event) {
 			case "Save": saveCurrentTab(); break;
 			case "SaveAll": saveAllTabs(); break;
-			case "Close": closeCurrentTab(); break;
-			case "CloseAll": closeAllTabs(); break;
-			case "CloseOthers": closeOtherTabs(); break;
+			case "Close": if (currentFile) onTabClose(currentFile.key); break;
+			case "CloseAll": closeTabs(visibleTabs); break;
+			case "CloseOthers": closeTabs(visibleTabs.filter(file => file !== currentFile)); break;
 		}
-	}, [saveCurrentTab, saveAllTabs, closeCurrentTab, closeAllTabs, closeOtherTabs]);
-
-	const onTabClose = useCallback((key: string) => {
-		let targetIndex = files.findIndex(f => f.key === key);
-		if (targetIndex !== -1 && tabIndex !== null) {
-			const isCurrent = tabIndex === targetIndex;
-			const closeTab = () => {
-				const newFiles = files.filter((_, index) => index !== targetIndex);
-				setFiles(newFiles);
-				if (isCurrent) {
-					if (newFiles.length === 0) {
-						switchTab(null);
-					} else {
-						if (targetIndex >= newFiles.length) {
-							targetIndex = newFiles.length - 1;
-						}
-						switchTab(targetIndex, newFiles[targetIndex]);
-					}
-				} else {
-					if (targetIndex < tabIndex) {
-						setTabIndex(tabIndex - 1);
-					}
-				}
-			};
-			if (files[targetIndex].contentModified !== null) {
-				setPopupInfo({
-					title: t("popup.closingTab"),
-					msg: t("popup.closingNoSave"),
-					cancelable: true,
-					confirmed: closeTab,
-				});
-				return;
-			}
-			setTimeout(closeTab, 10);
-		}
-	}, [switchTab, t, files, tabIndex]);
+	}, [saveCurrentTab, saveAllTabs, currentFile, onTabClose, closeTabs, visibleTabs]);
 
 	const onKeyDown = (event: KeyboardEvent) => {
 		if (event.isComposing || event.keyCode === 229) return;
@@ -4971,13 +5122,13 @@ export default function PersistentDrawerLeft() {
 			switch (event.key) {
 				case 'N': case 'n': {
 					if (!event.shiftKey) break;
-					if (selectedNode === null) {
+					if (defaultTarget == null) {
 						addAlert(t("alert.newNoTarget"), "info");
 						break;
-					} else if (checkFileReadonly(selectedNode.key, true)) {
+					} else if (checkFileReadonly(defaultTarget.key, true)) {
 						break;
 					}
-					setOpenNewFile(selectedNode);
+					setOpenNewFile(defaultTarget);
 					break;
 				}
 				case 'D': case 'd': {
@@ -5005,9 +5156,9 @@ export default function PersistentDrawerLeft() {
 				}
 				case 'W': case 'w': {
 					if (event.shiftKey) {
-						closeAllTabs();
+						onTabMenuClick("CloseAll");
 					} else {
-						closeCurrentTab();
+						onTabMenuClick("Close");
 					}
 					break;
 				}
@@ -5040,8 +5191,8 @@ export default function PersistentDrawerLeft() {
 				}
 				default: {
 					const index = Number.parseInt(event.key);
-					if (!Number.isNaN(index) && index >= 1 && index <= 9 && index <= files.length) {
-						switchTab(index - 1);
+					if (index >= 1 && index <= 9) {
+						tabBarOnChange(index - 1);
 					}
 					break;
 				}
@@ -5065,16 +5216,15 @@ export default function PersistentDrawerLeft() {
 		if (rootNode === undefined || writablePath === "") {
 			return Promise.resolve(null);
 		}
-		const currentWritablePath = writablePath;
-		const currentAssetPath = assetPath;
-		const key = `${currentWritablePath}\0${currentAssetPath}`;
+		const searchRoot = scopePath;
+		const key = `${searchRoot}\0`;
 		if (hasFileSearchIndex(key)) {
 			return Promise.resolve(getFileSearchIndexSize());
 		}
 		const epoch = fileSearchInvalidationEpochRef.current;
 		let request = filterOptionsRequestRef.current;
 		if (request === null || request.key !== key || request.epoch !== epoch) {
-			const promise: Promise<number | null> = Service.assetFiles(currentWritablePath).then(async (res) => {
+			const promise: Promise<number | null> = Service.assetFiles(searchRoot).then(async (res) => {
 				if (!res.success) return null;
 				const entries: FileSearchEntry[] = [];
 				const chunkSize = 2000;
@@ -5084,49 +5234,24 @@ export default function PersistentDrawerLeft() {
 						const file = res.files[i];
 						entries.push({
 							rootId: 0,
-							relativePath: path.relative(currentWritablePath, file),
+							relativePath: path.relative(searchRoot, file),
 						});
 					}
 					if (end < res.files.length) {
 						await new Promise<void>(resolve => window.setTimeout(resolve, 0));
 					}
 				}
-				const { engineDev } = Info;
-				const toolPath = path.join(assetPath, "Script", "Tools");
-				const visitBuiltin = (node: TreeDataType) => {
-					if (!node.dir) {
-						const isToolFile = isChildFolder(node.key, toolPath) && path.dirname(node.key) === toolPath;
-						if (engineDev || isToolFile) {
-							entries.push({
-								rootId: 1,
-								relativePath: path.relative(currentAssetPath, node.key),
-							});
-						}
-					}
-					for (const child of node.children ?? []) {
-						visitBuiltin(child);
-					}
-				};
-				const builtinRoot = rootNode.children?.find(node => node.builtin);
-				if (builtinRoot !== undefined) {
-					visitBuiltin(builtinRoot);
-				}
-				if (fileSearchInvalidationEpochRef.current !== epoch) return null;
+				if (fileSearchInvalidationEpochRef.current !== epoch || scopePathRef.current !== searchRoot) return null;
 				const snapshot: FileSearchSnapshot = {
 					key,
 					roots: [
 						{
 							id: 0,
-							kind: "workspace",
-							absolutePath: currentWritablePath,
-							label: rootNode.title,
+							kind: isChildFolder(searchRoot, assetPath) ? "builtin" : "workspace",
+							absolutePath: searchRoot,
+							label: path.basename(searchRoot),
 						},
-						{
-							id: 1,
-							kind: "builtin",
-							absolutePath: currentAssetPath,
-							label: builtinRoot?.title ?? t("tree.builtin"),
-						},
+
 					],
 					entries,
 				};
@@ -5146,7 +5271,7 @@ export default function PersistentDrawerLeft() {
 			});
 		}
 		return request.promise;
-	}, [t]);
+	}, [scopePath]);
 
 	useEffect(() => {
 		if (!openFilter) return;
@@ -5155,7 +5280,7 @@ export default function PersistentDrawerLeft() {
 			setOpenFilter(false);
 			return;
 		}
-		const key = `${writablePath}\0${assetPath}`;
+		const key = `${scopePath}\0`;
 		if (hasFileSearchIndex(key)) {
 			setFilterOptionCount(getFileSearchIndexSize());
 			setFilterOptionsLoading(false);
@@ -5176,7 +5301,7 @@ export default function PersistentDrawerLeft() {
 		return () => {
 			cancelled = true;
 		};
-	}, [ensureFileSearchIndex, openFilter]);
+	}, [ensureFileSearchIndex, openFilter, scopePath]);
 
 	const spineLoadFailed = useCallback((message: string) => {
 		addAlert(message, 'error');
@@ -5340,9 +5465,18 @@ export default function PersistentDrawerLeft() {
 		openFileInTab(targetPath, path.basename(targetPath), false);
 	}, [openFileInTab]);
 
-	const [importedProjectChoices, setImportedProjectChoices] = useState<{root: string; projects: string[]} | null>(null);
+	const [importedProjectChoices, setImportedProjectChoices] = useState<{root: string; projects: string[]; run?: boolean} | null>(null);
+	const runCommunityProject = (root: string) => {
+		const projects = projectRootsUnder(gameEntries, root);
+		if (projects.length > 1 && !projects.includes(root)) {
+			setImportedProjectChoices({root, projects, run: true});
+		} else {
+			runProject(projects.length === 1 ? projects[0] : root);
+		}
+	};
 	useEffect(() => {
 		const openImportedProject = async (message: Service.ImportIDEOpenMessage) => {
+			setHomeOpen(false);
 			try {
 				if (!await loadAssets()) throw new Error("Could not refresh the workspace");
 				await revealTreeNode(message.root);
@@ -5353,7 +5487,7 @@ export default function PersistentDrawerLeft() {
 				} else {
 					const entries = await Service.entryList(true);
 					if (!entries.success) throw new Error("Could not find imported projects");
-					const projects = [...new Set(entries.games.filter(entry => entry.asProj && isPathWithin(entry.file, message.root)).map(entry => path.dirname(entry.file)))];
+					const projects = projectRootsUnder(entries.games, message.root);
 					if (projects.length === 1) await openProjectWorkspaceTab(projects[0], "git", undefined, message.root);
 					else if (projects.length > 1) {
 						await openProjectWorkspaceTab(message.root, "git");
@@ -5373,8 +5507,71 @@ export default function PersistentDrawerLeft() {
 		void openProjectWorkspaceTab(projectPath, "git").catch(error => addAlert(String(error), "error"));
 	}, [addAlert, openProjectWorkspaceTab]);
 
+	const downloader = allTools.find(entry => entry.name === 'ResourceDownloader');
+	const homeNavigation = {
+		communityAvailable: !!downloader,
+		onCommunity: () => setHomePage('community'),
+		onTools: () => { setHomePage('tools'); void loadEntries(); },
+		onSettings: () => { setEngineConfigTab('general'); setOpenEngineConfig(true); },
+	};
+
+	const [splitAgentKey, setSplitAgentKey] = useState<string>();
+	const availableAgent = files.find(file => file.agentSessionId && file.key === viewRoot);
+	const splitAgent = availableAgent && splitAgentKey === availableAgent.key && activeLayoutFile !== availableAgent ? availableAgent : undefined;
+	const renderSession = (file: EditingFile, active: boolean) => (
+		<Main
+			open
+			key={file.key}
+			hidden={!active}
+			drawerWidth={0}
+		>
+
+			<ProjectWorkspacePanel
+				active={active}
+				compact={compactViewportLayout && active}
+				title={file.title}
+				height={editorHeight}
+				uploadPath={file.key}
+				repositoryRoot={file.repositoryRoot}
+				repositoryDisplayPath={file.repositoryRoot ? getWorkspaceDisplayPath(file.repositoryRoot) : undefined}
+				displayPath={getWorkspaceDisplayPath(file.key)}
+				isWorkspaceRoot={file.key === writablePath}
+				agentSessionId={file.agentSessionId}
+				agentInitialPrompt={file.agentInitialPrompt}
+				view={file.workspaceView ?? "agent"}
+				addAlert={addAlert}
+				onAgentInitialPromptConsumed={() => onAgentInitialPromptConsumed(file.key)}
+				onRollbackComplete={onAgentRollbackComplete}
+				onUploaded={onUploaded}
+				onViewChange={(view) => onWorkspaceViewChange(file.key, view)}
+				onOpenFile={(filePath) => onAgentOpenFile(file.key, filePath)}
+				onOpenProject={onGitOpenProject}
+				onRepositoryFilesChanged={scheduleGitAssetsRefresh}
+				onOpenLLMConfig={openLLMConfig}
+			/>
+		</Main>
+	);
+	const logView = openLog && (
+		<LogView
+			openName={openLog.title}
+			height={editorHeight * 0.9}
+			onClose={onCloseLog}
+			onFixLog={onFixLog}
+			onOpenFile={(file, row, col) => {
+				setOpenLog(null);
+				setJumpToFile({ key: file, title: path.basename(file), row, col });
+			}}
+		/>
+	);
+	if (homeOpen && showStartup) {
+		return <Startup loading={initialEntriesPending} enter={configure => {
+			setShowStartup(false);
+			if (configure) openLLMConfig();
+		}} />;
+	}
 	return (
 		<Entry>
+			<div className="workspace-wipe" aria-hidden="true"><span /></div>
 			<Dialog
 				data-file-filter-dialog="true"
 				fullWidth
@@ -5412,23 +5609,16 @@ export default function PersistentDrawerLeft() {
 					}
 				</DialogContent>
 			</Dialog>
-			{openLog !== null ? (
-				<LogView
-					openName={openLog.title}
-					height={editorHeight * 0.9}
-					onClose={onCloseLog}
-					onFixLog={onFixLog}
-					onOpenFile={(file, row, col) => {
-						setOpenLog(null);
-						setJumpToFile({ key: file, title: path.basename(file), row, col });
-					}}
-					allowBackgroundInteraction={false}
-				/>
-			) : null}
+			{logView}
 			<Dialog open={importedProjectChoices !== null} onClose={() => setImportedProjectChoices(null)} maxWidth="sm" fullWidth>
 				<DialogTitle>{Info.locale.startsWith("zh") ? "选择要打开的 Dora 工程" : "Choose a Dora project"}</DialogTitle>
 				<DialogContent><Stack spacing={1}>
 					{importedProjectChoices?.projects.map(project => <Button key={project} title={project} sx={{justifyContent: "flex-start", textTransform: "none"}} onClick={() => {
+						if (importedProjectChoices.run) {
+							setImportedProjectChoices(null);
+							runProject(project);
+							return;
+						}
 						void openProjectWorkspaceTab(project, "git", undefined, importedProjectChoices.root).then(() => setImportedProjectChoices(null)).catch(error => addAlert(String(error), "error"));
 					}}>{path.relative(importedProjectChoices.root, project) || path.basename(project)}</Button>)}
 				</Stack></DialogContent>
@@ -5492,25 +5682,60 @@ export default function PersistentDrawerLeft() {
 			</Dialog>
 			<Dialog
 				open={fileInfo !== null}
+				onClose={fileInfo?.homeProject ? handleFilenameCancel : undefined}
 				aria-labelledby="filename-dialog-title"
-				aria-describedby="filename-dialog-description"
+				aria-describedby={fileInfo?.homeProject ? "filename-dialog-description" : undefined}
 				transitionDuration={0}
 				slotProps={{
 					transition: transitionProps,
+					backdrop: fileInfo?.homeProject ? {sx: {backgroundColor: 'rgba(0,0,0,.7)'}} : undefined,
 					paper: {
 						...{ "data-first-project-dialog": "true" },
+						sx: fileInfo?.homeProject ? {
+							width: 892, maxWidth: 'calc(100% - 24px)', m: 1.5, borderRadius: '16px',
+							background: '#202224', color: '#f2f3f5', border: '1px solid #544a40',
+						} : undefined,
 					},
 				}}
 			>
-				<DialogTitle id="filename-dialog-title">
-					{t(fileInfo?.title ?? "")}
-				</DialogTitle>
-				<DialogContent>
-					<Box display="flex" flexDirection="column" gap={2}>
+				{fileInfo?.homeProject ? <Box sx={{position: 'relative', px: {xs: 2, sm: 3.5}, pt: 4.5, pb: 2.5}}>
+					<Box aria-hidden sx={{
+						position: 'absolute', top: 0, right: 0, width: 'min(524px, calc(100% - 366px))',
+						display: {xs: 'none', sm: 'grid'}, gridTemplateColumns: 'repeat(5, 1fr)', gap: '7px',
+						height: 108, overflow: 'hidden', pointerEvents: 'none',
+						maskImage: 'linear-gradient(to right, transparent, black 20%)',
+					}}>
+						{[luaCover, tsCover, yueCover, tsxCover, tealCover].map(src =>
+							<Box key={src} component="img" src={src} alt="" sx={{width: '100%', height: 108, objectFit: 'cover', borderRadius: '6px'}} />
+						)}
+					</Box>
+					<DialogTitle id="filename-dialog-title" sx={{p: 0, fontSize: 24, fontWeight: 700}}>{t(fileInfo.templateOnly ? "home.skipAI" : "home.newProject")}</DialogTitle>
+					<DialogContentText id="filename-dialog-description" sx={{mt: 1, maxWidth: 334, color: '#aeb5bf', fontSize: 14}}>
+						{t(fileInfo.templateOnly ? "home.templateOnlyDescription" : "home.templateDescription")}
+					</DialogContentText>
+					<IconButton aria-label={t("action.cancel")} onClick={handleFilenameCancel}
+						sx={{position: 'absolute', top: 15, right: 15, background: '#19191be6', color: '#fff', '&:hover': {background: '#353638'}}}>
+						<LuX size={16} />
+					</IconButton>
+				</Box> : <DialogTitle id="filename-dialog-title">{t(fileInfo?.title ?? "")}</DialogTitle>}
+				<DialogContent sx={fileInfo?.homeProject ? {px: {xs: 2, sm: 3.5}, py: 0} : undefined}>
+					<Box display="flex" flexDirection={fileInfo?.homeProject ? "row" : "column"} gap={2}
+						sx={fileInfo?.homeProject ? {flexWrap: 'wrap', alignItems: 'center', rowGap: 2.5, pt: 1} : undefined}>
+						{fileInfo?.homeProject && <Box role="group" aria-label={t('file.projectType')} sx={{display: 'flex', flexWrap: 'wrap', gap: 1}}>
+							{folderProjectTypes.map(projectType => <Button key={projectType}
+								aria-pressed={fileInfo.projectType === projectType}
+								disabled={projectCreationStarted}
+								onClick={() => setFileInfo({...fileInfo, projectType})}
+								sx={{
+									border: '1px solid #383b40', borderRadius: '18px', color: '#c7cbd3', height: 33,
+									px: 2, minWidth: 58, fontSize: 12, textTransform: 'none',
+									'&[aria-pressed=true]': {background: '#473521', borderColor: '#ae7e32', color: '#ffca62'},
+								}}>{projectType}</Button>)}
+						</Box>}
 						<TextField
 							autoFocus
 							autoComplete="off"
-							label={(
+							label={fileInfo?.homeProject ? t("home.projectName") : (
 								fileInfo?.title === "file.new" ?
 									t("file.enterFile") : undefined
 							) ?? (
@@ -5520,7 +5745,14 @@ export default function PersistentDrawerLeft() {
 							}
 							defaultValue={fileInfo?.name ?? ""}
 							id="filename-adornment"
-							sx={{
+							key={fileInfo?.templateOnly ? 'template' : 'filename'}
+							disabled={fileInfo?.homeProject && projectCreationStarted}
+							size={fileInfo?.homeProject ? "small" : "medium"}
+							sx={fileInfo?.templateOnly ? {
+								width: '100%', '& .MuiInputBase-root': {height: 65, borderRadius: '12px', bgcolor: '#2c2928'},
+							} : fileInfo?.homeProject ? {
+								flex: '1 1 158px', minWidth: 0, '& .MuiInputBase-root': {height: 34, borderRadius: '8px'},
+							} : {
 								m: 1,
 								width: '25ch',
 							}}
@@ -5571,7 +5803,7 @@ export default function PersistentDrawerLeft() {
 								}
 							/> : null
 						}
-						{fileInfo?.title === "file.newFolder" ?
+						{fileInfo?.title === "file.newFolder" && !fileInfo.homeProject ?
 							<>
 								<FormControlLabel
 									data-first-project-checkbox="true"
@@ -5615,12 +5847,36 @@ export default function PersistentDrawerLeft() {
 									: null}
 							</> : null
 						}
+						{fileInfo?.templateOnly && <Typography sx={{color: '#aeb5bf', fontSize: 13, minHeight: 88}}>
+							{t('home.templateOnlyHint', {type: fileInfo.projectType})}
+						</Typography>}
+						{fileInfo?.homeProject && <Box hidden={fileInfo.templateOnly} width="100%"><ProjectCreationAgent
+							name={fileInfo.name} onConfigure={openLLMConfig} onCreating={setProjectCreationStarted}
+							onCreate={() => new Promise<string>((resolve, reject) => {
+								handleFilenameClose({keepOpen: true, onCreated: entry => resolve(path.dirname(entry)), onFailed: () => reject(new Error(t("alert.newFailed")))});
+							})}
+							onStart={async (root, prompt) => {
+								await enterFileWorkspace(root, false);
+								const opened = await openAgentSessionTab(root, true, {initialPrompt: prompt});
+								if (opened) setFileInfo(null);
+								return opened;
+							}}
+						/></Box>}
 					</Box>
 				</DialogContent>
-				<DialogActions>
-					<Button
+				<DialogActions sx={fileInfo?.homeProject ? {justifyContent: 'flex-start', px: {xs: 1, sm: 2.5}, pt: 1.5, pb: 3} : undefined}>
+					{fileInfo?.homeProject && <Button
+						sx={{color: 'inherit', textTransform: 'none'}}
+						disabled={projectCreationStarted}
+						startIcon={fileInfo.templateOnly ? <LuArrowLeft /> : undefined}
+						onClick={() => setFileInfo({...fileInfo, templateOnly: !fileInfo.templateOnly})}>
+						{t(fileInfo.templateOnly ? 'home.backToAgent' : 'home.skipAI')}
+					</Button>}
+					{(!fileInfo?.homeProject || fileInfo.templateOnly) && <Button
 						data-first-project-create="true"
-						disabled={
+						variant={fileInfo?.homeProject ? 'contained' : 'text'}
+						sx={fileInfo?.homeProject ? {'&&': {ml: 'auto', mr: 1}, minWidth: 107, textTransform: 'none'} : undefined}
+						disabled={fileInfo?.homeProject && (projectCreationStarted || !fileInfo.name.trim()) ||
 							firstProjectTourOpen
 							&& firstProjectTourCurrent >= FirstProjectTourStep.ProjectName
 							&& firstProjectTourCurrent <= FirstProjectTourStep.CreateProject
@@ -5641,11 +5897,11 @@ export default function PersistentDrawerLeft() {
 							}
 						}}
 					>
-						{t("action.ok")}
-					</Button>
-					<Button onClick={handleFilenameCancel}>
+						{t(fileInfo?.homeProject ? "home.createProject" : "action.ok")}
+					</Button>}
+					{!fileInfo?.homeProject && <Button onClick={handleFilenameCancel}>
 						{t("action.cancel")}
-					</Button>
+					</Button>}
 				</DialogActions>
 			</Dialog>
 			<NewFileDialog open={openNewFile !== null} onClose={onNewFileClose} />
@@ -5683,83 +5939,75 @@ export default function PersistentDrawerLeft() {
 				onReturnToAgent={finishFirstProjectTourAtAgent}
 				onClose={interruptFirstProjectTour}
 			/>
-			<Box sx={{ display: "flex", width: '100%', height: '100%' }}>
+			{homeOpen && homePage === 'projects' && <ProjectHome
+				key={writablePath}
+				projects={gameEntries}
+				workspacePath={writablePath}
+				workspaceChanging={workspaceChanging}
+				workspaceError={workspaceChangeError}
+				onOpenExternalProject={() => void changeWorkspace('choose', true)}
+				{...homeNavigation}
+				onOpenProject={entry => void enterProject(entry)}
+				onRunProject={entry => runProject(path.dirname(entry.file))}
+				onEnterWorkspace={() => void enterFileWorkspace(writablePath)}
+				projectTypes={folderProjectTypes}
+				onNewProject={(projectType = 'TypeScript') => {
+					setProjectCreationStarted(false);
+					setFileInfo({ title: 'file.newFolder', node: { key: writablePath, title: path.basename(writablePath), dir: true }, name: '', ext: '', project: true, homeProject: true, projectType });
+				}}
+				onReload={() => void loadEntries(true)}
+			/>}
+			{homeOpen && homePage === 'community' && <Community
+				{...homeNavigation}
+				onProjects={() => setHomePage('projects')}
+				onInstalled={refreshCommunityProjects}
+				onOpen={root => void enterFileWorkspace(root)}
+				onRun={runCommunityProject}
+			/>}
+			{homeOpen && homePage === 'tools' && <HomeTools
+				entries={toolEntries}
+				{...homeNavigation}
+				onProjects={() => setHomePage('projects')}
+				onLaunch={onLaunchToolEntry}
+				onReload={() => void loadEntries(true)}
+			/>}
+			<Box className="ide-workbench" sx={{ display: homeOpen ? "none" : "flex", width: '100%' }}>
 				<CssBaseline />
-				<AppBar
-					position="fixed"
-					open={drawerOpen && !narrowLayout}
-					drawerWidth={drawerWidth}
-					isResizing={isResizing}
-				>
-					<Toolbar disableGutters variant='dense' sx={{
-						backgroundColor: Color.BackgroundDark,
-						width: "100%",
-						color: Color.Primary,
-						minHeight: appBarHeight,
-						height: appBarHeight,
-						pl: 2.2
-					}}>
-						<Tooltip title={drawerToggleLabel}>
-							<IconButton
-								color="inherit"
-								aria-label={drawerToggleLabel}
-								onClick={handleDrawerOpen}
-								edge="start"
-								sx={{
-									width: compactAgentLayout ? 32 : 36,
-									height: compactAgentLayout ? 32 : 36,
-									borderRadius: 1.5,
-									color: Color.Secondary,
-									backgroundColor: 'transparent',
-									'&:hover': {
-										backgroundColor: Color.Line,
-									},
-								}}
-								>
-									{narrowLayout
-										? <AccountTreeIcon sx={{ fontSize: 18 }} />
-										: drawerOpen ? <Fullscreen /> : <FullscreenExit />}
-							</IconButton>
-						</Tooltip>
-						<Box sx={{ flex: 1, minWidth: 0, m: 0, p: 0 }}>
-							<FileTabBar
-								index={tabIndex}
-								items={files.map(file => (
-									file.agentSessionId !== undefined && file.key === writablePath
-										? { ...file, title: t("tree.assets") }
-										: file
-								))}
-								onChange={tabBarOnChange}
-								onMenuClick={onTabMenuClick}
-								onTabClose={onTabClose}
-								compact={compactAgentLayout}
-							/>
-						</Box>
-						{compactAgentLayout ? (
-							<Box sx={{
-								display: 'flex',
-								alignItems: 'center',
-								flexShrink: 0,
-								maxWidth: '44vw',
-								overflowX: 'auto',
-								overflowY: 'hidden',
-								scrollbarWidth: 'none',
-								'&::-webkit-scrollbar': { display: 'none' },
-							}}>
-								<PlayControl
-									compact
-									touch
-									onClick={onPlayControlClick}
-									packageAction={webPackageAction}
-									showFirstProjectTour={!firstProjectTourCompleted}
-									buildProjectAction={{
-										onClick: () => void buildCurrentProject(),
-									}}
-								/>
-							</Box>
-						) : null}
-					</Toolbar>
-				</AppBar>
+				<header className="ide-strip ide-top">
+					<EngineUpdate open={engineUpdateOpen} onOpen={() => setEngineUpdateOpen(true)} onClose={() => setEngineUpdateOpen(false)} saveBeforeInstall={saveAllTabs}>
+							<Tooltip title={t("menu.version", { version: Info.version ?? "" })}>
+								<a
+									href={Info.locale.match(/^zh/) ? 'https://ippclub.gitee.io/Dora-SSR/zh-Hans/docs/api/intro' : 'https://dora-ssr.net/docs/api/intro'}
+									target="_blank"
+									rel="noreferrer"
+									className="ide-brand">
+									<span className="ide-mark"><img src={logo} alt="logo" height={36} /></span>
+									<strong><b>Dora</b> SSR</strong>
+								</a>
+							</Tooltip>
+							</EngineUpdate>
+					<div className="ide-divider" />
+					<button className="ide-project" onClick={event => setProjectMenu(event.currentTarget)}>
+						<span>{fileViewRoot && fileViewRoot !== writablePath ? path.basename(fileViewRoot) : t('tree.assets')}</span>
+						<LuChevronDown />
+					</button>
+					<Menu anchorEl={projectMenu} open={!!projectMenu} onClose={() => setProjectMenu(null)}>
+						<MenuItem onClick={() => { setProjectMenu(null); void enterFileWorkspace(fileViewRoot ?? writablePath); }}>{t('shell.files')}</MenuItem>
+						<MenuItem onClick={() => { setProjectMenu(null); void enterFileWorkspace(assetPath); }}>{t('shell.builtin')}</MenuItem>
+						<MenuItem onClick={() => {
+							setProjectMenu(null);
+							setDrawerOpen(true);
+							setLeftDockTab('tools');
+							void loadEntries();
+						}}>{t('menu.entries')}</MenuItem>
+						{gameEntries.map(entry => <MenuItem key={entry.file} onClick={() => { setProjectMenu(null); void enterProject(entry); }}>{entry.name}</MenuItem>)}
+					</Menu>
+					<button title={t('shell.configure')} onClick={openLLMConfig}><LuSettings2 /><span>{t('shell.configure')}</span></button>
+					<button title={t("menu.viewLog") + " Mod+."} aria-label={t("menu.viewLog")} onClick={() => onPlayControlClick("View Log")}><BsTerminal /><span>{t("menu.viewLog")}</span></button>
+					<button title={t('menu.export')} disabled={workspacePackageAction.busy} onClick={workspacePackageAction.open}><LuPackage /><span>{t('menu.export')}</span></button>
+					<div className="ide-divider" />
+					<button aria-label={t('home.back')} title={t('home.back')} onClick={() => { setOpenLog(null); setHomePage('projects'); switchWorkspace(true); }}><LuHouse /><span>{t('shell.home')}</span></button>
+				</header>
 				{narrowLayout && drawerOpen ? (
 					<Box
 						aria-hidden="true"
@@ -5806,12 +6054,12 @@ export default function PersistentDrawerLeft() {
 							},
 						},
 					}}
-					style={{ width: '100%', height: '100%' }}
+					style={{ width: '100%', flex: 1, minHeight: 0 }}
 				>
 					<Splitter.Panel
 						className="dora-resource-panel"
 						size={drawerOpen ? effectiveDrawerWidth : 0}
-						min={drawerOpen ? (narrowLayout ? effectiveDrawerWidth : 170) : 0}
+						min={0}
 						max={narrowLayout ? effectiveDrawerWidth : "50%"}
 						resizable={drawerOpen && !narrowLayout}
 						destroyOnHidden={false}
@@ -5832,124 +6080,21 @@ export default function PersistentDrawerLeft() {
 					<div style={{
 						display: 'flex',
 						flexDirection: 'column',
-						width: narrowLayout ? '100%' : drawerWidth,
+						width: '100%',
 						height: '100%'
 					}}>
-						<div style={{
-							display: 'flex',
-							alignItems: 'center',
-							justifyContent: 'space-between',
-							gap: 8,
-							padding: '8px 10px',
-							background: Color.BackgroundDark,
-							borderBottom: `0.5px solid ${Color.Line}`
-						}}>
-							<EngineUpdate open={engineUpdateOpen} onOpen={() => setEngineUpdateOpen(true)} onClose={() => setEngineUpdateOpen(false)} saveBeforeInstall={saveAllTabs}>
-							<Tooltip title={t("menu.version", { version: Info.version ?? "" })}>
-								<a
-									href={Info.locale.match(/^zh/) ? 'https://ippclub.gitee.io/Dora-SSR/zh-Hans/docs/api/intro' : 'https://dora-ssr.net/docs/api/intro'}
-									target="_blank"
-									rel="noreferrer"
-									style={{
-										display: 'flex',
-										alignItems: 'center',
-										gap: 6,
-										textDecoration: 'none'
-									}}
-								>
-									{showFullLogo ? (
-										<img
-											src={logo}
-											alt="logo"
-											height={32}
-										/>
-									) : (
-										<div style={{ width: 32, height: 32, overflow: 'hidden' }}>
-											<img
-												src={logo}
-												alt="logo"
-												height={32}
-											/>
-										</div>
-									)}
-								</a>
-							</Tooltip>
-							</EngineUpdate>
-							<Stack direction="row" spacing={1} alignItems="center">
-								<Tooltip title={t("menu.explorer")}>
-									<IconButton
-										size="small"
-										color="inherit"
-										aria-pressed={leftDockTab === "explorer"}
-										onClick={() => setLeftDockTab("explorer")}
-										sx={{
-											backgroundColor: leftDockTab === "explorer" ? Color.Theme + "11" : "transparent",
-											border: `1px solid ${leftDockTab === "explorer" ? Color.Theme + "55" : Color.Line}`,
-											borderRadius: 1.5,
-										}}
-									>
-										<AccountTreeIcon fontSize="small" />
-									</IconButton>
-								</Tooltip>
-								<Tooltip title={t("menu.entries")}>
-									<IconButton
-										size="small"
-										color="inherit"
-										aria-pressed={leftDockTab === "tools"}
-									onClick={() => {
-										setLeftDockTab("tools");
-										void loadEntries();
-										}}
-										sx={{
-											backgroundColor: leftDockTab === "tools" ? Color.Theme + "11" : "transparent",
-											border: `1px solid ${leftDockTab === "tools" ? Color.Theme + "55" : Color.Line}`,
-											borderRadius: 1.5,
-										}}
-									>
-										<FormatListBulletedIcon fontSize="small" />
-									</IconButton>
-								</Tooltip>
-								<Tooltip title={t("menu.searchFiles")}>
-									<IconButton
-										size="small"
-										color="inherit"
-										aria-pressed={leftDockTab === "search"}
-										onClick={() => setLeftDockTab("search")}
-										sx={{
-											backgroundColor: leftDockTab === "search" ? Color.Theme + "11" : "transparent",
-											border: `1px solid ${leftDockTab === "search" ? Color.Theme + "55" : Color.Line}`,
-											borderRadius: 1.5,
-										}}
-									>
-										<SearchIcon fontSize="small" />
-									</IconButton>
-								</Tooltip>
-								{narrowLayout ? (
-									<Tooltip title={t("action.closeResourcePanel")}>
-										<IconButton
-											size="small"
-											aria-label={t("action.closeResourcePanel")}
-											onClick={handleDrawerOpen}
-											sx={{
-												color: Color.TextSecondary,
-												"&:hover": {
-													color: Color.TextPrimary,
-													backgroundColor: Color.Line,
-												},
-											}}
-										>
-											<CloseIcon fontSize="small" />
-										</IconButton>
-									</Tooltip>
-								) : null}
-							</Stack>
+						<div className="ide-strip ide-tree">
+							<button title={t('menu.explorer')} onClick={() => setLeftDockTab("explorer")}>{t('shell.projectFiles')}</button>
+							<button title={t("menu.searchFiles")} aria-pressed={leftDockTab === "search"} onClick={() => setLeftDockTab(leftDockTab === 'search' ? 'explorer' : 'search')}><LuSearch /></button>
+							<button title={drawerToggleLabel} onClick={handleDrawerOpen}><LuPanelLeftClose /></button>
 						</div>
-						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "explorer"}>
+						<div style={{ flex: 1, minHeight: 0, padding: 0, display: leftDockTab === "explorer" ? "flex" : "none", flexDirection: "column" }}>
+							<div style={{ flex: 1, minHeight: 0 }}>
 							<FileTree
 								selectedKeys={selectedKeys}
 								checkedKeys={checkedKeys}
 								expandedKeys={expandedKeys}
-								treeData={treeData}
+								treeData={displayTree}
 								firstProjectTourWorkspaceRightClickOnly={
 									firstProjectTourOpen && firstProjectTourCurrent === FirstProjectTourStep.Workspace
 								}
@@ -5977,11 +6122,12 @@ export default function PersistentDrawerLeft() {
 								loadData={loadTreeNode}
 								onDrop={onDrop}
 							/>
+							</div>
 						</div>
 						<div style={{ flex: 1, minHeight: 0, padding: 0 }} hidden={leftDockTab !== "search"}>
 							<FileSearchPanel
 								open={leftDockTab === "search"}
-								searchPath={writablePath}
+								searchPath={scopePath}
 								onOpenFile={onSearchOpenFile}
 							/>
 						</div>
@@ -6099,7 +6245,7 @@ export default function PersistentDrawerLeft() {
 					</Splitter.Panel>
 					<Splitter.Panel
 						className="dora-content-panel"
-						min={narrowLayout ? 0 : 320}
+						min={0}
 						style={{
 							overflow: 'hidden',
 							...(narrowLayout ? {
@@ -6110,42 +6256,42 @@ export default function PersistentDrawerLeft() {
 						}}
 					>
 					<Box sx={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+				<EditorPanels
+					filePath={activeLayoutFile && !activeLayoutFile.folder
+						? path.relative(isChildFolder(activeLayoutFile.key, assetPath) ? assetPath : writablePath, activeLayoutFile.key)
+						: undefined}
+					tabs={<>
+						<FileTabBar
+								index={currentFile ? visibleTabs.indexOf(currentFile) : null}
+								items={visibleTabs.map(file => (
+									file.agentSessionId !== undefined && file.key === writablePath
+										? { ...file, title: t("tree.assets") }
+										: file
+								))}
+								onChange={tabBarOnChange}
+								onMenuClick={onTabMenuClick}
+								onTabClose={onTabClose}
+							/>
+					</>}
+					onEditorResize={onEditorResize}
+					project={previewProject}
+					session={splitAgent && renderSession(splitAgent, true)}
+					onSplit={previewRoot && activeLayoutFile && !activeLayoutFile.folder ? async () => {
+						if (splitAgent) return setSplitAgentKey(undefined);
+						if (availableAgent) onWorkspaceViewChange(availableAgent.key, 'agent');
+						else if (!await openAgentSessionTab(previewRoot, true, {split:true})) return;
+						setSplitAgentKey(previewRoot);
+					} : undefined}
+					drawerButton={!drawerOpen && <button title={drawerToggleLabel} onClick={handleDrawerOpen}><LuPanelLeftOpen /></button>}
+					preview={activeLayoutFile && /\.(png|jpg|jpeg|webp|bmp)$/i.test(activeLayoutFile.key) ? <TextureSeamChecker
+						height={editorHeight}
+						src={appendCacheKey(Service.addr('/' + toUrlPath(path.relative(isChildFolder(activeLayoutFile.key, assetPath) ? assetPath : writablePath, activeLayoutFile.key), path)), activeLayoutFile.previewVersion)}
+					/> : undefined}
+				>
 				<>{
 					files.map((file, index) => {
 						const active = tabIndex === index;
-						if (file.agentSessionId) {
-							return <Main
-								open
-								key={file.key}
-								hidden={!active}
-								drawerWidth={0}
-							>
-								<DrawerHeader sx={{ minHeight: compactAgentLayout && active ? appBarHeight : 48 }} />
-								<ProjectWorkspacePanel
-									active={active}
-									compact={compactViewportLayout && active}
-									title={file.title}
-									height={editorHeight}
-									uploadPath={file.key}
-									repositoryRoot={file.repositoryRoot}
-									repositoryDisplayPath={file.repositoryRoot ? getWorkspaceDisplayPath(file.repositoryRoot) : undefined}
-									displayPath={getWorkspaceDisplayPath(file.key)}
-									isWorkspaceRoot={file.key === writablePath}
-									agentSessionId={file.agentSessionId}
-									agentInitialPrompt={file.agentInitialPrompt}
-									view={file.workspaceView ?? "agent"}
-									addAlert={addAlert}
-									onAgentInitialPromptConsumed={() => onAgentInitialPromptConsumed(file.key)}
-									onRollbackComplete={onAgentRollbackComplete}
-									onUploaded={onUploaded}
-									onViewChange={(view) => onWorkspaceViewChange(file.key, view)}
-									onOpenFile={(filePath) => onAgentOpenFile(file.key, filePath)}
-									onOpenProject={onGitOpenProject}
-									onRepositoryFilesChanged={scheduleGitAssetsRefresh}
-									onOpenLLMConfig={openLLMConfig}
-								/>
-							</Main>;
-						}
+						if (file.agentSessionId) return file === splitAgent ? null : renderSession(file, active);
 						const ext = file.folder ? "" : path.extname(file.title);
 						let language: string | null = null;
 						let image = false;
@@ -6208,7 +6354,7 @@ export default function PersistentDrawerLeft() {
 							hidden={!active}
 							drawerWidth={0}
 						>
-							<DrawerHeader />
+
 							{bodyLua ?
 								<Suspense fallback={<div />}>
 									<BodyEditor
@@ -6508,7 +6654,7 @@ export default function PersistentDrawerLeft() {
 									return (
 										<MacScrollbar skin='dark' style={{ height: editorHeight }}>
 											<Container maxWidth="lg">
-												<DrawerHeader />
+
 												<Suspense fallback={<div />}>
 													<SpinePlayer
 														skelFile={skelFile}
@@ -6666,14 +6812,14 @@ export default function PersistentDrawerLeft() {
 					})
 				}
 				</>
-				{files.length > 0 ? null :
+				{visibleTabs.length > 0 ? null :
 					<KeyboardShortcuts
-						left={drawerOpen && !narrowLayout ? drawerWidth : 0}
-						top={48}
-						bottom={statusBarHeight}
+						left={0}
+						top={0}
+						bottom={0}
 						onGoToFile={() => setOpenFilter(true)}
 						onNewFile={() => {
-							const target = selectedNode ?? treeData.at(0);
+							const target = defaultTarget;
 							if (target !== undefined) setOpenNewFile(target);
 						}}
 						onOpenProjects={() => {
@@ -6683,6 +6829,7 @@ export default function PersistentDrawerLeft() {
 						}}
 					/>
 				}
+				</EditorPanels>
 				{audioPreview !== null ? (
 					<AudioPreviewCard
 						title={audioPreview.title}
@@ -6694,59 +6841,14 @@ export default function PersistentDrawerLeft() {
 							audioPreview.version,
 						)}
 						playRequest={audioPreview.playRequest}
-						top={appBarHeight + 12}
+						top={60}
 						onClose={() => setAudioPreview(null)}
 					/>
 				) : null}
-				<div style={{ position: 'fixed', left: winSize.width - editorWidth, bottom: statusBarHeight, width: editorWidth, zIndex: 998, transition: 'all 0.2s' }} hidden={!openBottomLog}>
-					<BottomLog active={openBottomLog} height={editorHeight * 0.3} onFixLog={onFixLog} />
-				</div>
-				{compactAgentLayout ? null : <>
-					<Box sx={{
-						position: 'fixed',
-						left: winSize.width - editorWidth,
-						bottom: 0,
-						width: editorWidth,
-						height: statusBarHeight,
-						zIndex: 999,
-						display: 'flex',
-						alignItems: 'center',
-						justifyContent: 'space-between',
-						px: 1,
-						backgroundColor: Color.BackgroundDark,
-						color: Color.TextSecondary,
-						fontSize: 12,
-						lineHeight: `${statusBarHeight}px`,
-					}}>
-						<Box sx={{
-							minWidth: 0,
-							overflow: 'hidden',
-							textOverflow: 'ellipsis',
-							whiteSpace: 'nowrap',
-						}}>
-						</Box>
-						<Box sx={{
-							display: 'flex',
-							alignItems: 'center',
-							height: '100%',
-							minWidth: 0,
-							maxWidth: '100%',
-							flexShrink: 1,
-							overflow: 'hidden',
-						}}>
-							<PlayControl
-								compact
-								touch={compactViewportLayout}
-								onClick={onPlayControlClick}
-								packageAction={webPackageAction}
-								showFirstProjectTour={!firstProjectTourCompleted}
-								buildProjectAction={{
-									onClick: () => void buildCurrentProject(),
-								}}
-							/>
-						</Box>
-					</Box>
-				</>}
+				</Box>
+					</Splitter.Panel>
+				</Splitter>
+			</Box>
 				<div style={{ zIndex: 1200 }}>
 					<StyledStack>
 						<TransitionGroup>
@@ -6862,10 +6964,6 @@ export default function PersistentDrawerLeft() {
 						</Typography>
 					</Box>
 				</Modal>
-					</Box>
-					</Splitter.Panel>
-				</Splitter>
-			</Box>
 			<Box
 				sx={{
 					pointerEvents: 'none',
